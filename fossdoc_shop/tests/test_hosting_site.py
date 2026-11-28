@@ -73,6 +73,19 @@ class TestDocTypes(HostingCase):
 		self.assertEqual(store.settings()["minutes"], 30)
 		self.assertEqual(store.settings()["limit"], 2)
 
+	def test_the_settings_refuse_a_zero_and_the_account_is_indexed(self):
+		doc = frappe.get_doc(SETTINGS)
+		doc.reservation_minutes = 0
+		with self.assertRaises(frappe.ValidationError):
+			doc.save()
+		doc.reservation_minutes = 30
+		doc.max_reservations_per_account = 0
+		with self.assertRaises(frappe.ValidationError):
+			doc.save()
+		self.assertTrue(frappe.get_meta("Hosted Domain").get_field("account").search_index)
+		perms = frappe.get_meta(SETTINGS).permissions
+		self.assertFalse(any(p.delete or p.share or p.print or p.email for p in perms))
+
 	def test_a_guest_and_a_customer_cannot_read_a_reservation(self):
 		frappe.get_doc(
 			{"doctype": "Hosted Domain", "subdomain": "tsthost1", "account": A, "admin_email": A}
@@ -325,3 +338,21 @@ class TestTwoConnections(HostingCase):
 		self.assertEqual(kinds, [reservation.DONE] * 6)
 		frappe.db.rollback()
 		self.assertEqual(frappe.db.count("Hosted Domain", {"name": "tsthost1"}), 1)
+
+	def test_an_expired_own_row_cannot_be_renewed_over_the_limit_on_separate_connections(self):
+		old = now_datetime() - timedelta(hours=1)
+		for name in ("tsthost1", "tsthost2", "tsthost3"):
+			frappe.get_doc(
+				{"doctype": "Hosted Domain", "subdomain": name, "account": self.USERS[0], "expires_at": old}
+			).insert()
+		frappe.db.commit()
+
+		kinds = self.race([(self.USERS[0], name) for name in ("tsthost1", "tsthost2", "tsthost3")])
+
+		self.assertEqual(kinds.count(reservation.DONE), 2)
+		self.assertEqual(kinds.count(reservation.LIMIT), 1)
+		frappe.db.rollback()
+		live = frappe.db.count(
+			"Hosted Domain", {"account": self.USERS[0], "expires_at": [">", now_datetime()]}
+		)
+		self.assertEqual(live, 2)

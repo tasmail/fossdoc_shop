@@ -16,14 +16,8 @@ class TestVectorFiles(unittest.TestCase):
 		for number, _domain, _rule, comment in rows:
 			self.assertRegex(comment, r"^# section 4 rule \d", f"line {number} has no rule comment")
 
-	def test_every_line_of_the_temporary_file_gets_its_verdict_and_its_first_failing_rule(self):
-		for number, domain, rule, _comment in vectors.read_names(vectors.TEMPORARY):
-			self.assertEqual(v.domain_rule(domain), rule, f"line {number}: {domain!r}")
-
-	def test_every_rule_of_section_4_has_a_line_and_the_file_has_valid_lines(self):
-		rows = vectors.read_names(vectors.TEMPORARY)
-		self.assertEqual({r for _n, _d, r, _c in rows if r}, {1, 2, 3, 4, 5, 6, 7, 8})
-		self.assertTrue(any(r is None for _n, _d, r, _c in rows))
+	def test_the_temporary_file_passes_the_checks_and_cites_the_rule_each_line_expects(self):
+		vectors.check_file(self, vectors.TEMPORARY, cited=True)
 
 	def test_every_reserved_and_forbidden_name_has_a_line(self):
 		domains = {d for _n, d, _r, _c in vectors.read_names(vectors.TEMPORARY)}
@@ -42,10 +36,7 @@ class TestVectorFiles(unittest.TestCase):
 		self.assertTrue(
 			vectors.HOST.read_text(encoding="utf-8").startswith("# source: tasmail/fossdoc-infra@")
 		)
-		host = vectors.read_names(vectors.HOST)
-		self.assertGreater(len(host), 0)
-		for number, domain, rule, _comment in host:
-			self.assertEqual(v.domain_rule(domain), rule, f"host line {number}: {domain!r}")
+		host = vectors.check_file(self, vectors.HOST)
 		by_domain = {d: r for _n, d, r, _c in host}
 		for number, domain, rule, _comment in vectors.read_names(vectors.TEMPORARY):
 			if domain in by_domain:
@@ -150,6 +141,8 @@ class TestOrgName(unittest.TestCase):
 		self.assertEqual(v.normalise_org_name("Мар’яна"), "Мар'яна")
 		self.assertEqual(v.normalise_org_name("Марʼяна"), "Мар'яна")
 		self.assertEqual(v.normalise_org_name("Мар`яна"), "Мар'яна")
+		for mark in ("\u2018", "\u201b", "\u2032"):
+			self.assertEqual(v.normalise_org_name(f"Мар{mark}яна"), "Мар'яна", mark)
 		self.assertEqual(v.normalise_org_name("«Ромашка»"), '"Ромашка"')
 		self.assertEqual(v.normalise_org_name("„Ромашка“ ”x”"), '"Ромашка" "x"')
 

@@ -226,6 +226,43 @@ class TestLimit(unittest.TestCase):
 		self.assertEqual(go(self.store, name="ccccc"), r.Outcome(r.TAKEN))
 
 
+class TestExpiredOwnRow(unittest.TestCase):
+	def test_an_expired_own_reservation_is_a_new_one_and_the_limit_applies(self):
+		store = FakeStore()
+		go(store, name="ccccc")
+		later = NOW + timedelta(minutes=31)
+		go(store, name="aaaaa", now=later)
+		go(store, name="bbbbb", now=later)
+
+		self.assertEqual(go(store, name="ccccc", now=later), r.Outcome(r.LIMIT))
+		self.assertEqual(store.rows["ccccc"]["expires_at"], NOW + timedelta(minutes=30))  # untouched
+
+	def test_an_expired_own_reservation_comes_back_while_the_account_is_under_the_limit(self):
+		store = FakeStore()
+		go(store, name="ccccc")
+		later = NOW + timedelta(minutes=31)
+		go(store, name="aaaaa", now=later)
+
+		self.assertEqual(go(store, name="ccccc", now=later).kind, r.DONE)
+		self.assertEqual(store.live_count("a@example.org", later, ""), 2)
+
+	def test_an_account_cannot_hold_more_than_the_limit_by_renewing_old_names(self):
+		store = FakeStore()
+		for name in ("aaaaa", "bbbbb", "ccccc", "ddddd"):  # each one expired before the next is claimed
+			store.put(name, account="a@example.org", expires_at=NOW - timedelta(minutes=1))
+		kinds = [go(store, name=n).kind for n in ("aaaaa", "bbbbb", "ccccc", "ddddd")]
+
+		self.assertEqual(kinds, [r.DONE, r.DONE, r.LIMIT, r.LIMIT])
+		self.assertEqual(store.live_count("a@example.org", NOW, ""), 2)
+
+	def test_a_live_own_row_is_renewed_at_the_limit(self):
+		store = FakeStore()
+		go(store, name="aaaaa")
+		go(store, name="bbbbb")
+
+		self.assertEqual(go(store, name="aaaaa", now=NOW + timedelta(minutes=10)).kind, r.DONE)
+
+
 class TestRaces(unittest.TestCase):
 	def run_threads(self, targets):
 		results, errors = [None] * len(targets), []

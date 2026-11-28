@@ -96,7 +96,7 @@ def derived_domain(name: str) -> str:
 
 
 # org_name (24.7): normalised before the check, so that the typographic marks of Ukrainian names are accepted.
-_TO_APOSTROPHE = {"’": "'", "ʼ": "'", "`": "'"}
+_TO_APOSTROPHE = {c: "'" for c in "\u2019\u2018\u201b\u2032\u02bc`"}
 _TO_QUOTE = {"«": '"', "»": '"', "„": '"', "“": '"', "”": '"'}
 _ORG_TABLE = str.maketrans({**_TO_APOSTROPHE, **_TO_QUOTE})
 ORG_PUNCTUATION = " .,-'\"&()/№"  # space and .,-'"&()/№
@@ -112,7 +112,7 @@ ORG_DIGITS = "digits"
 
 
 def normalise_org_name(value: str) -> str:
-	"""NFC, then the typographic apostrophes (U+2019, U+02BC and the grave accent) to `'` and the quotes
+	"""NFC, then the typographic apostrophes (U+2019, U+2018, U+201B, U+2032, U+02BC and the grave accent) to `'` and the quotes
 	(U+00AB, U+00BB, U+201E, U+201C, U+201D) to `"`. The customer is shown the result."""
 	return unicodedata.normalize("NFC", value).translate(_ORG_TABLE)
 

@@ -32,3 +32,27 @@ def read_names(path: Path):
 			assert (verdict == "valid") == (len(fields) == 2), (number, line)
 			rows.append((number, domain, rule, comment))
 	return rows
+
+
+def check_file(test, path: Path, cited: bool = False):
+	"""The checks of a vector file, for the temporary file and for the copy of the host file alike: the verdict
+	and the first failing rule of every line, a line for every rule 1 to 8 and a valid line; with `cited` also that
+	the comment above every line names the rule that the line expects (the lines of the temporary file cite them)."""
+	from fossdoc_shop.hosting import validate as v
+
+	rows = read_names(path)
+	test.assertGreater(len(rows), 0)
+	for number, domain, rule, comment in rows:
+		test.assertEqual(v.domain_rule(domain), rule, f"{path.name} line {number}: {domain!r}")
+		if cited:
+			named = {int(n) for n in re.findall(r"rule (\d)", comment)}
+			test.assertTrue(named, f"line {number} has no rule comment")
+			if rule:
+				test.assertIn(
+					rule,
+					named,
+					f"line {number}: {domain!r} expects rule {rule}, the comment says {comment!r}",
+				)
+	test.assertEqual({r for _n, _d, r, _c in rows if r}, {1, 2, 3, 4, 5, 6, 7, 8})
+	test.assertTrue(any(r is None for _n, _d, r, _c in rows))
+	return rows

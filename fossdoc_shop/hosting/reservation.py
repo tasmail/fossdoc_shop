@@ -44,7 +44,12 @@ class Store:
 
 	def transaction(self, account: str):
 		"""A context manager: takes the lock of the account, ends the transaction that was open (so the reads
-		that follow see everything committed), and commits before the lock is released."""
+		that follow see everything committed), and commits before the lock is released.
+
+		IMPORTANT: `reserve()` COMMITS in the middle of the caller's transaction (and at its end). Call it only
+		at the top level of a request (a whitelisted method), never from a document event (`before_validate`
+		of a Sales Order, `on_paid`) or inside another unit of work: that would commit it half-done. The
+		checks of later steps (choose_name, the order hooks) must use another path."""
 		raise NotImplementedError
 
 	def lock_row(self, name: str) -> dict | None:
@@ -90,14 +95,17 @@ def reserve(
 				return Outcome(DONE, expires_at)
 			if row["status"] != RESERVED:
 				return Outcome(TAKEN)
-			if row["account"] == account:
-				store.update(subdomain, fields)  # renewed while the cart is open; not counted twice
+			live = row["expires_at"] is not None and row["expires_at"] > now
+			if row["account"] == account and live:
+				store.update(subdomain, fields)  # renewed while the cart is open; already counted
 				return Outcome(DONE, expires_at)
-			if row["expires_at"] is not None and row["expires_at"] > now:
+			if row["account"] != account and live:
 				return Outcome(TAKEN)
-			# an expired reservation of another account: lazy capture, decided on the locked row
+			# an EXPIRED reservation, the account's own or another's: it is not counted any more, so taking it
+			# (again) is a new reservation and the limit applies; decided on the locked row
 			if store.live_count(account, now, subdomain) >= limit:
 				return Outcome(LIMIT)
-			store.update(subdomain, {**fields, "customer": None, "first_order": None})
+			own = row["account"] == account
+			store.update(subdomain, fields if own else {**fields, "customer": None, "first_order": None})
 			return Outcome(DONE, expires_at)
 	return Outcome(TAKEN)

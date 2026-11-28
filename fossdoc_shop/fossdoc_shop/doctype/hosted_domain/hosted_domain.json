@@ -49,7 +49,8 @@
    "fieldtype": "Link",
    "options": "User",
    "in_standard_filter": 1,
-   "description": "The user who holds the reservation (the limit per account counts these)."
+   "description": "The user who holds the reservation (the limit per account counts these).",
+   "search_index": 1
   },
   {
    "fieldname": "customer",

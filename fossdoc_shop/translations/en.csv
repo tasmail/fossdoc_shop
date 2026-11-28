@@ -163,3 +163,4 @@ QR коди,QR codes
 "Адреса пошти вашого облікового запису містить символи, які сервер не приймає (дозволені літери, цифри та . _ % + - до знака @). Зареєструйтеся з іншою адресою.","The e-mail address of your account contains characters the server does not accept (letters, digits and . _ % + - before the @ are allowed). Register with another address."
 "Назва організації: від 2 до 100 символів, літери, цифри, пробіл та . , - ' "" & ( ) / №.","Name of the organisation: 2 to 100 characters, letters, digits, a space and . , - ' "" & ( ) / №."
 Ви вже зарезервували максимальну кількість адрес. Завершіть замовлення або зачекайте.,You already hold the most addresses allowed. Finish an order or wait.
+Час резервування та ліміт адрес на акаунт мають бути не менше 1.,The reservation time and the limit of addresses per account must be at least 1.

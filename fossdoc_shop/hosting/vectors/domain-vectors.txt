@@ -59,13 +59,13 @@ invalid	-abcde.fossdoc.com	3
 invalid	abcde-.fossdoc.com	3
 invalid	abcde.-fossdoc.com	3
 invalid	abcde.fossdoc-.com	3
+invalid	abcde.fossdoc.-a	3
 # section 4 rule 4: the last label starts with a letter (no numeric last label, no IPv4 literal or odd spelling)
 invalid	127.1	4
 invalid	0x7f.0.0.1	4
 invalid	192.168.1.1	4
 invalid	abcde.123	4
 invalid	abcde.1com	4
-invalid	abcde.fossdoc.-a	3
 valid	abcde.co
 valid	abcde.fossdoc.c0m
 # section 4 rule 5: -- at positions 3 and 4 only with xn--
