@@ -1,0 +1,196 @@
+"""The hosting fields of the cart and of the order (plan M2): the custom fields, the cart Quotation that holds the
+chosen values, and the server checks of the Sales Order.
+
+The fields are the same on both documents and are NOT `no_copy`, so the standard mapper of Frappe copies them from
+the Quotation to the Sales Order (no hook does it; `tests/test_hosting_cart.py` proves it).
+
+The check of the Sales Order is deliberately narrow. It runs only for an order that comes from the cart (order type
+"Shopping Cart"), holds the rental item and is placed while `Hosting Settings.enabled` is on; a manual order, an old
+order or an order with other items is never touched. It only READS: the reservation is made by `save_cart_fields`
+(`reservation.reserve` commits and so must not run inside a document event).
+"""
+
+import frappe
+from frappe import _
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+from fossdoc_shop.hosting import store, validate
+
+RENTAL_ITEM = "FD-RENT-SEAT"  # the item of the cloud rental (the calculator sells it as qty = seats)
+CART_ORDER_TYPE = "Shopping Cart"  # the order type that Webshop gives to the Quotation and the Sales Order
+
+SUBDOMAIN = "hosting_subdomain"
+ORG_NAME = "hosting_org_name"
+ADMIN_EMAIL = "hosting_admin_email"
+STATE = "hosting_state"
+# every hosting field of an order: all of them are frozen once a Payment Request exists
+FIELDS = (SUBDOMAIN, ORG_NAME, ADMIN_EMAIL, STATE)
+STATES = ("paid", "handing_over", "handed_over", "started", "done", "name_lost", "refused", "failed")
+
+
+def ensure_fields():
+	"""The same custom fields on the Quotation and the Sales Order (created again by every migrate; idempotent)."""
+	fields = [
+		{
+			"fieldname": "hosting_section",
+			"fieldtype": "Section Break",
+			"label": "Server hosting",
+			"insert_after": "order_type",
+			"collapsible": 1,
+		},
+		{
+			"fieldname": SUBDOMAIN,
+			"fieldtype": "Link",
+			"options": "Hosted Domain",
+			"label": "Server address",
+			"insert_after": "hosting_section",
+			"read_only": 1,
+			"description": "The first label of <name>.fossdoc.com; the name is held for the order in Hosted Domain.",
+		},
+		{
+			"fieldname": ORG_NAME,
+			"fieldtype": "Data",
+			"label": "Organisation name in the system",
+			"insert_after": SUBDOMAIN,
+			"read_only": 1,
+		},
+		{
+			"fieldname": "hosting_column",
+			"fieldtype": "Column Break",
+			"insert_after": ORG_NAME,
+		},
+		{
+			"fieldname": ADMIN_EMAIL,
+			"fieldtype": "Data",
+			"options": "Email",
+			"label": "Administrator e-mail",
+			"insert_after": "hosting_column",
+			"read_only": 1,
+			"description": "Set by the server from the account that checks out; personal data.",
+		},
+		{
+			"fieldname": STATE,
+			"fieldtype": "Select",
+			"options": "\n" + "\n".join(STATES),
+			"label": "Hosting state",
+			"insert_after": ADMIN_EMAIL,
+			"read_only": 1,
+		},
+	]
+	create_custom_fields({"Quotation": fields, "Sales Order": fields})
+
+
+def is_rental_order(doc) -> bool:
+	return any(row.get("item_code") == RENTAL_ITEM for row in doc.get("items") or [])
+
+
+def open_cart_quotation(user: str) -> str | None:
+	"""The open cart of the user: the Quotation that Webshop reads (`_get_cart_quotation`), or None."""
+	found = frappe.get_all(
+		"Quotation",
+		filters={"contact_email": user, "order_type": CART_ORDER_TYPE, "docstatus": 0},
+		order_by="modified desc",
+		limit_page_length=1,
+		pluck="name",
+	)
+	return found[0] if found else None
+
+
+def quotation_has_rental(name: str) -> bool:
+	return bool(frappe.db.exists("Quotation Item", {"parent": name, "item_code": RENTAL_ITEM}))
+
+
+def check_order(doc, method=None):
+	"""`before_validate` of the Sales Order: the freeze after a Payment Request, then the check of the placed order."""
+	if not frappe.get_meta(doc.doctype).has_field(SUBDOMAIN):
+		return  # the code is deployed but the fields are not made yet (before the migration): no order is touched
+	freeze(doc)
+	if (
+		not doc.is_new()
+		or doc.get("amended_from")
+		or doc.get("order_type") != CART_ORDER_TYPE
+		or not is_rental_order(doc)
+		or not store.settings()["enabled"]
+	):
+		return
+	check_cart_order(doc, order_account(doc))
+
+
+def stored_values(name: str):
+	return frappe.db.get_value("Sales Order", name, list(FIELDS), as_dict=True)
+
+
+def has_payment_request(name: str) -> bool:
+	"""A Payment Request of the order that is not cancelled."""
+	return bool(
+		frappe.db.exists(
+			"Payment Request",
+			{"reference_doctype": "Sales Order", "reference_name": name, "docstatus": ["<", 2]},
+		)
+	)
+
+
+def freeze(doc):
+	"""Once a Payment Request of the order exists no hosting field changes: the payer, the amount and the package that
+	is handed over must stay what the customer paid for. (The app itself moves `hosting_state` later with a database
+	update, which is not a save of the document.)"""
+	if doc.is_new() or not doc.get("name"):
+		return
+	stored = stored_values(doc.name)
+	if not stored or all((doc.get(f) or "") == (stored[f] or "") for f in FIELDS):
+		return
+	if has_payment_request(doc.name):
+		frappe.throw(
+			_("Після створення запиту на оплату адресу сервера та назву організації змінити не можна."),
+			frappe.ValidationError,
+		)
+
+
+def order_account(doc) -> str:
+	"""The account that checks out. Webshop places the order inside `system_permissions()`, which makes the session user
+	the Administrator, so the account is the one the cart was made for (`contact_email` of the Quotation, copied to the
+	order); the session user only when the order has none and a real user placed it."""
+	if doc.get("contact_email"):
+		return doc.contact_email
+	user = frappe.session.user
+	return "" if user in ("Administrator", "Guest") else user
+
+
+def check_cart_order(doc, user: str):
+	"""The order of the cart with the rental item must hold a valid name that is still reserved for this account, a
+	valid organisation name and the administrator e-mail that the server froze when the name was reserved."""
+	subdomain = doc.get(SUBDOMAIN) or ""
+	if not subdomain:
+		frappe.throw(_("Оберіть адресу сервера перед оформленням замовлення."), frappe.ValidationError)
+	if validate.subdomain_rule(subdomain) is not None:
+		frappe.throw(
+			_(
+				"Цю адресу не можна використати: літери a-z, цифри та дефіс (не на початку й не в кінці), від 5 до 52 символів."
+			),
+			frappe.ValidationError,
+		)
+	org_name = validate.normalise_org_name(doc.get(ORG_NAME) or "")
+	if validate.org_name_problem(org_name):
+		frappe.throw(
+			_("Назва організації: від 2 до 100 символів, літери, цифри, пробіл та . , - ' \" & ( ) / №."),
+			frappe.ValidationError,
+		)
+	doc.set(ORG_NAME, org_name)
+	email = doc.get(ADMIN_EMAIL) or ""
+	if not validate.admin_email_valid(email):
+		frappe.throw(
+			_(
+				"Адреса пошти вашого облікового запису містить символи, які сервер не приймає (дозволені літери, цифри та . _ % + - до знака @). Зареєструйтеся з іншою адресою."
+			),
+			frappe.ValidationError,
+		)
+	row = frappe.db.get_value(store.DOCTYPE, subdomain, ["status", "account", "admin_email"], as_dict=True)
+	# An expired reservation stays valid for its own account as long as nobody took it over (the Pay button of the
+	# order page has no expiry): a take-over changes `account`. A name that is ordered, a tombstone or blocked, or
+	# held by another account, is not available.
+	if not row or row.status != "reserved" or row.account != user:
+		frappe.throw(_("Ця адреса недоступна. Оберіть іншу."), frappe.ValidationError)
+	if (row.admin_email or "") != email:
+		frappe.throw(
+			_("Адресу сервера потрібно обрати ще раз: поверніться до кошика."), frappe.ValidationError
+		)

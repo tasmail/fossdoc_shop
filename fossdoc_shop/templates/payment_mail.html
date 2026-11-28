@@ -1,4 +1,4 @@
-{# fossdoc_shop: the letter of a paid order (fossdoc-i18n: the texts are translated) #}
+{# fossdoc_shop: the letter of a paid order (fossdoc-i18n: the texts are translated; fossdoc-hosting: the order of a rented server) #}
 {% set order = payment_order(doc) %}
 {% set b = brand() %}
 <div style="font-family:Arial,Helvetica,sans-serif;color:{{ b.text }};max-width:640px;margin:0 auto">
@@ -19,6 +19,12 @@
 				<td style="padding:12px 0;font-weight:bold;text-align:right;white-space:nowrap">{{ order.currency }} {{ "%.2f"|format(order.paid or order.total or 0) }}</td>
 			</tr>
 		</table>
+		{% if order.hosting_address %}
+		<div style="margin:18px 0;padding:14px 16px;background:{{ b.tint }};border:1px solid {{ b.line }};border-radius:6px">
+			<p style="margin:0 0 8px"><b>{{ _("Оплату отримано. Ваш сервер готується; ми надішлемо лист, коли він буде готовий.") }}</b></p>
+			<p style="margin:0">{{ _("Адреса вашого сервера:") }} <b>{{ order.hosting_address|e }}</b></p>
+		</div>
+		{% else %}
 		{# fossdoc-licence #}
 		{% set lic = license_info(doc) %}
 		{% set files = download_links(doc) %}
@@ -39,6 +45,7 @@
 		</ul>
 		{% endif %}
 		<p style="margin:0 0 12px;font-size:14px">{{ _("Інструкція зі встановлення:") }} <a href="{{ b.site }}/docs/howtoinstall">{{ b.site }}/docs/howtoinstall</a></p>
+		{% endif %}
 		<p style="margin:24px 0;text-align:center">
 			<a href="{{ b.orders_url }}/{{ order.name }}" style="background:{{ b.primary }};color:#fff;text-decoration:none;padding:12px 24px;border-radius:6px;display:inline-block;margin:0 4px">{{ _("Переглянути замовлення") }}</a>
 			<a href="mailto:{{ b.email }}" style="background:#fff;color:{{ b.primary }};border:1px solid {{ b.primary }};text-decoration:none;padding:11px 24px;border-radius:6px;display:inline-block;margin:0 4px">{{ _("Зв'яжіться з нами") }}</a>

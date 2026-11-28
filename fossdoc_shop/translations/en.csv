@@ -164,3 +164,9 @@ QR коди,QR codes
 "Назва організації: від 2 до 100 символів, літери, цифри, пробіл та . , - ' "" & ( ) / №.","Name of the organisation: 2 to 100 characters, letters, digits, a space and . , - ' "" & ( ) / №."
 Ви вже зарезервували максимальну кількість адрес. Завершіть замовлення або зачекайте.,You already hold the most addresses allowed. Finish an order or wait.
 Час резервування та ліміт адрес на акаунт мають бути не менше 1.,The reservation time and the limit of addresses per account must be at least 1.
+Оберіть адресу сервера перед оформленням замовлення.,Choose the address of your server before you place the order.
+Адресу сервера потрібно обрати ще раз: поверніться до кошика.,Choose the address of your server again: go back to the cart.
+Після створення запиту на оплату адресу сервера та назву організації змінити не можна.,"After the payment request is made, the server address and the organisation name cannot be changed."
+У кошику немає оренди сервера.,The cart has no server rental.
+"Оплату отримано. Ваш сервер готується; ми надішлемо лист, коли він буде готовий.",Payment received. Your server is being prepared; we will e-mail you when it is ready.
+Адреса вашого сервера:,The address of your server:

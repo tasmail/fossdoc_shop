@@ -1,8 +1,8 @@
 """The methods of the hosting reservation that the pages call. Only these two are whitelisted.
 
 `enabled` is the only one open to a guest and says one boolean. `save_cart_fields` is for a logged-in customer,
-rate-limited, takes the e-mail of the administrator from the session and never from the client, and returns only
-the normalised values it kept. The Quotation fields come with the next step (plan M2).
+rate-limited, takes the e-mail of the administrator from the session and never from the client, keeps the validated
+values on the cart Quotation (the fields of `hosting.cart`) and returns only the normalised values it kept.
 """
 
 import frappe
@@ -10,7 +10,9 @@ from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime
 
-from fossdoc_shop.hosting import reservation, store, validate
+from fossdoc_shop.hosting import cart, reservation, store, validate
+
+LANGUAGES = ("uk", "ru", "en")
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -22,8 +24,11 @@ def enabled() -> bool:
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=60, seconds=60 * 60)
-def save_cart_fields(subdomain: str, org_name: str):
-	"""Validate the name and the organisation and claim or renew the reservation of the name for the customer."""
+def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
+	"""Validate the name and the organisation, claim or renew the reservation of the name for the customer and keep
+	the values on the open cart. `lang` (uk, ru or en) is the language of the page: the messages are in it."""
+	if lang in LANGUAGES:
+		frappe.local.lang = lang
 	config = store.settings()
 	if not config["enabled"]:
 		frappe.throw(_("Зараз вибрати адресу сервера не можна."), frappe.ValidationError)
@@ -51,6 +56,9 @@ def save_cart_fields(subdomain: str, org_name: str):
 			),
 			frappe.ValidationError,
 		)
+	quotation = cart.open_cart_quotation(frappe.session.user)
+	if not quotation or not cart.quotation_has_rental(quotation):
+		frappe.throw(_("У кошику немає оренди сервера."), frappe.ValidationError)
 	outcome = reservation.reserve(
 		store.FrappeStore(),
 		account=frappe.session.user,
@@ -68,4 +76,16 @@ def save_cart_fields(subdomain: str, org_name: str):
 			_("Ви вже зарезервували максимальну кількість адрес. Завершіть замовлення або зачекайте."),
 			frappe.ValidationError,
 		)
+	# the admin e-mail is the one of the session user, read above; never a value of the request
+	previous = frappe.db.get_value("Quotation", quotation, cart.SUBDOMAIN)
+	frappe.db.set_value(
+		"Quotation",
+		quotation,
+		{cart.SUBDOMAIN: subdomain, cart.ORG_NAME: org_name, cart.ADMIN_EMAIL: email},
+		update_modified=False,
+	)
+	if previous and previous != subdomain:
+		# the cart no longer holds the old name: let its reservation end so that it does not count to the limit
+		store.release(previous, frappe.session.user, now_datetime())
+	frappe.db.commit()
 	return {"subdomain": subdomain, "org_name": org_name, "expires_at": str(outcome.expires_at)}
