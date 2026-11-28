@@ -70,3 +70,24 @@ The texts are Ukrainian source strings translated by `translations/en.csv` and `
 `tests/test_order_page.py`); the wrapper (lock, invoices, loyalty points), the translations and the database queries are
 tested in the bench (`tests/test_overrides.py`, `tests/test_i18n.py`). The booking of a payment that still arrives for a
 cancelled request is the job of the `wayforpay` app.
+
+## Hosting: the reservation of a server address
+
+`hosting/` holds the first step of the hosted rental (plan `docs/fossdoc.com/saas-rental-plan.md` of `tasmail/erpnext-infra`, M1).
+It is switched off: `Hosting Settings.enabled` is off by default and nothing changes for the customers until a manager turns it on
+(the same page holds the reservation time, 30 minutes, and the limit of 2 reservations per account).
+
+- `hosting/validate.py` is the pure validator of the tenant name (the first label of `<name>.fossdoc.com`), of the organisation name
+  and of the administrator e-mail, with the rules of the hosting document. It is tested on every line of
+  `hosting/vectors/domain-vectors.txt`. That file is TEMPORARY (see its header) until `prod/domain-vectors.txt` of
+  `tasmail/fossdoc-infra` exists: copy it as `hosting/vectors/host-domain-vectors.txt` with a first line
+  `# source: tasmail/fossdoc-infra@<sha>` and its sha256 in `host-domain-vectors.txt.sha256`; the tests then compare the validator
+  with it and fail on any difference, and the temporary file is deleted.
+- `Hosted Domain` is one row per name (the name of the record is the subdomain, so the database key decides a race), with no change
+  history (it holds the administrator e-mail) and no permission for a customer or a guest.
+- `hosting/reservation.py` is the claim, the renewal and the lazy take-over of an expired reservation, as plain Python over a store
+  (`hosting/store.py` is the Frappe one). `hosting/api.py` whitelists two methods only: `enabled` (open to a guest, one boolean) and
+  `save_cart_fields` (a logged-in customer; the e-mail of the administrator is the one of the session).
+
+The rules and the races are tested without a site (`tests/test_hosting_validate.py`, `tests/test_hosting_reservation.py`); the
+DocTypes, the lock and the methods are tested in the bench (`tests/test_hosting_site.py`).

@@ -1,0 +1,125 @@
+# TEMPORARY vector file. NOT the source of truth.
+#
+# The single source is prod/domain-vectors.txt of tasmail/fossdoc-infra (tenant-hosting.md, 4.1), which does not
+# exist yet (plan R1). Until it is copied here as host-domain-vectors.txt with its pinned sha256 in
+# host-domain-vectors.txt.sha256, this file stands in for it. Every line was written from the rules of
+# tenant-hosting.md section 4 only and cites the rule it tests; nothing about the hosting behaviour is invented.
+# When the host file is present, tests/test_hosting_validate.py runs the validator on it too and fails on any
+# difference, and fails if this file disagrees with it on a domain they share. Then delete this file.
+#
+# Format as in 4.1: TAB-separated; "valid<TAB>domain" or "invalid<TAB>domain<TAB>first failing rule";
+# \n \r \t \x00 in a domain are expanded by the reader. A "# section 4 rule N" comment governs the lines below it.
+[names]
+# section 4 rule 1 (and 4.1 valid names): plain valid names, platform zone and customer domain
+valid	abcde.fossdoc.com
+valid	docflow.customer.example
+valid	my-company.fossdoc.com
+valid	abc123.fossdoc.com
+# section 4 rule 1: upper case is refused, not folded
+invalid	Abcde.fossdoc.com	1
+invalid	ABCDE.FOSSDOC.COM	1
+# section 4 rule 1: a trailing newline or carriage return is refused (full-string match, not $)
+invalid	abcde.fossdoc.com\n	1
+invalid	abcde.fossdoc.com\r	1
+# section 4 rule 1: scheme, port, path, user information, space, %2e, underscore, star, tab, NUL, backslash
+invalid	https://abcde.fossdoc.com	1
+invalid	abcde.fossdoc.com:443	1
+invalid	abcde.fossdoc.com/x	1
+invalid	user@abcde.fossdoc.com	1
+invalid	abcde fossdoc.com	1
+invalid	abcde%2e.fossdoc.com	1
+invalid	ab_cde.fossdoc.com	1
+invalid	*.fossdoc.com	1
+invalid	abcde\t.fossdoc.com	1
+invalid	abcde\x00.fossdoc.com	1
+invalid	abcde\z.fossdoc.com	1
+# section 4 rule 1: ASCII only, an IDN name must be given in punycode
+invalid	абвгд.fossdoc.com	1
+valid	xn--80ak6aa92e.fossdoc.com
+# section 4 rule 2: total length 4 to 64 (the whole name, not the label); the first rule that fails is 2 even when the name is also one label
+invalid		2
+invalid	abc	2
+invalid	a.b	2
+valid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.fossdoc.com
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.fossdoc.com	2
+valid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.c
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.c	2
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com	2
+# section 4 rule 2: the whole name of 63, 64 and 65 characters
+valid	aaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+valid	aaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb	2
+# section 4 rule 3: at least two labels, no empty label, no leading or trailing dot
+invalid	abcde	3
+invalid	abcde..fossdoc.com	3
+invalid	.abcde.fossdoc.com	3
+invalid	abcde.fossdoc.com.	3
+# section 4 rule 3: no hyphen at either end of a label
+invalid	-abcde.fossdoc.com	3
+invalid	abcde-.fossdoc.com	3
+invalid	abcde.-fossdoc.com	3
+invalid	abcde.fossdoc-.com	3
+# section 4 rule 4: the last label starts with a letter (no numeric last label, no IPv4 literal or odd spelling)
+invalid	127.1	4
+invalid	0x7f.0.0.1	4
+invalid	192.168.1.1	4
+invalid	abcde.123	4
+invalid	abcde.1com	4
+invalid	abcde.fossdoc.-a	3
+valid	abcde.co
+valid	abcde.fossdoc.c0m
+# section 4 rule 5: -- at positions 3 and 4 only with xn--
+invalid	ab--cdef.fossdoc.com	5
+invalid	abcde.ab--c.example	5
+valid	xn--abcd.fossdoc.com
+valid	abcde.xn--p1ai
+valid	a-b--cde.fossdoc.com
+# section 4 rule 6: the apex, every reserved name as <name>.fossdoc.com, and a name under a reserved name
+invalid	fossdoc.com	6
+invalid	www.fossdoc.com	6
+invalid	shop.fossdoc.com	6
+invalid	qa.fossdoc.com	6
+invalid	staging.fossdoc.com	6
+invalid	mail.fossdoc.com	6
+invalid	docs.fossdoc.com	6
+invalid	api.fossdoc.com	6
+invalid	admin.fossdoc.com	6
+invalid	mx.fossdoc.com	6
+invalid	smtp.fossdoc.com	6
+invalid	imap.fossdoc.com	6
+invalid	git.fossdoc.com	6
+invalid	ns1.fossdoc.com	6
+invalid	ns2.fossdoc.com	6
+invalid	status.fossdoc.com	6
+invalid	x.mail.fossdoc.com	6
+invalid	abcde.docs.fossdoc.com	6
+invalid	a.b.status.fossdoc.com	6
+# section 4 rule 6 and rule 8: a reserved label under another zone is not reserved (it fails rule 8)
+invalid	mail.customer.example	8
+valid	mailer.fossdoc.com
+# section 4 rule 7: the first label is not one of the forbidden names (web and edge are rules 7 AND 8: 7 is reported)
+invalid	mysql.fossdoc.com	7
+invalid	server.fossdoc.com	7
+invalid	mailrelay.fossdoc.com	7
+invalid	iiop-gateway.fossdoc.com	7
+invalid	iiop-upstream.fossdoc.com	7
+invalid	localhost.fossdoc.com	7
+invalid	fossdoc-mysql.fossdoc.com	7
+invalid	web.fossdoc.com	7
+invalid	edge.fossdoc.com	7
+invalid	localhost.example	7
+invalid	server.customer.example	7
+# section 4 rule 7: only the FIRST label is forbidden; the same word later in the name is not rule 7
+valid	abcde.server.example
+valid	serverx.fossdoc.com
+# section 4 rule 8: the first label has at least 5 characters (a hyphen counts, a punycode label counts with xn--)
+invalid	acme.fossdoc.com	8
+valid	acme1.fossdoc.com
+valid	a-b-c.fossdoc.com
+invalid	ab.example.com	8
+invalid	a.bcdefghijklmnop.example.com	8
+valid	xn--a.example.com
+invalid	docs.customer.example	8
+valid	docflow.customer.example
+# section 4 rule 8 and rule 1: Abcde.fossdoc.com is invalid by rule 1, not by rule 8
+invalid	Acme.fossdoc.com	1
