@@ -10,6 +10,7 @@ from fossdoc_shop.hosting import reservation
 DOCTYPE = "Hosted Domain"
 SETTINGS = "Hosting Settings"
 LOCK_SECONDS = 10
+DEFAULT_RENTAL_MONTHS = 2  # used when the setting is empty or 0
 _COLUMNS = ("status", "expires_at", "account", "org_name", "admin_email", "customer", "first_order")
 
 
@@ -20,6 +21,7 @@ def settings() -> dict:
 		"enabled": bool(get(SETTINGS, "enabled")),
 		"minutes": int(get(SETTINGS, "reservation_minutes") or reservation.DEFAULT_MINUTES),
 		"limit": int(get(SETTINGS, "max_reservations_per_account") or reservation.DEFAULT_LIMIT),
+		"rental_months": max(int(get(SETTINGS, "rental_months") or DEFAULT_RENTAL_MONTHS), 1),
 	}
 
 

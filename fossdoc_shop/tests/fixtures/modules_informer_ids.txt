@@ -1,0 +1,30 @@
+# The module ids of the old calculator: <Modules> of FossDoc/Web/App_Data/Settings/ModulesInformer.xml
+# (the site repository, read only), in the order of the file.
+fosslook-platform
+storage
+resolution
+document-projects
+recurring-tasks
+service-desk
+transfer-journal
+history
+web-server
+domain-authorisation
+control
+citizen-request
+audit
+statistics
+internet-mail
+assistant
+calcfields
+routing_notifier
+document-chat
+web_portal
+sev
+scanning
+archive
+mobileid
+ptah
+vchasno
+qrcode
+execution_status

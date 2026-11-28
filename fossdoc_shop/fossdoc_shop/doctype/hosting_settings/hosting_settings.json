@@ -44,11 +44,19 @@
    "fieldtype": "Int",
    "default": "2",
    "description": "The most addresses that one customer account may hold at the same time."
+  },
+  {
+   "fieldname": "rental_months",
+   "label": "Rental term, months",
+   "fieldtype": "Int",
+   "default": "2",
+   "description": "How many months the licence of a paid server rental is valid, counted from the moment of payment. At least 1."
   }
  ],
  "field_order": [
   "enabled",
   "reservation_minutes",
-  "max_reservations_per_account"
+  "max_reservations_per_account",
+  "rental_months"
  ]
 }
