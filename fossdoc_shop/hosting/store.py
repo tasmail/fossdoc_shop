@@ -49,6 +49,10 @@ class FrappeStore(reservation.Store):
 			frappe.db.sql("SELECT RELEASE_LOCK(%s)", (key,))
 
 	def lock_row(self, name: str) -> dict | None:
+		# A locking read of a row that does not exist takes a gap lock, and several requests that hold one and
+		# then insert deadlock (found on MariaDB). So a missing row is read without a lock: the unique key decides.
+		if not frappe.db.sql("SELECT 1 FROM `tabHosted Domain` WHERE name = %s", (name,)):
+			return None
 		rows = frappe.db.sql(
 			f"SELECT name, {', '.join(f'`{c}`' for c in _COLUMNS)} FROM `tabHosted Domain` WHERE name = %s FOR UPDATE",
 			(name,),
@@ -70,6 +74,7 @@ class FrappeStore(reservation.Store):
 		try:
 			doc.insert(ignore_permissions=True)
 		except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
+			frappe.db.commit()  # nothing is written yet: this only renews the snapshot, so the next read sees the row
 			raise reservation.Duplicate(row["name"]) from None
 
 	def update(self, name: str, values: dict) -> None:
