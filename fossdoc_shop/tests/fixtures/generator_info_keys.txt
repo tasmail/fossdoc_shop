@@ -1,0 +1,59 @@
+# The elements of `Info` that the licence generator of the product can write for a module (one per line).
+# Source (read only): FossDoc/ServerTools/Foss.FossDoc.Licensing.Generator.GUI/Controls of the product repository:
+#   Modules.Designer.cs (the ListViewItem tags), BusinessLogic.Designer.cs (the tags), EDMS/Control.cs,
+#   DigitalSignature/DigitalSignatureModule.cs and Workflows/WorkflowsModule.cs (the constants).
+# The sample License.xml of the server (FossDoc/Server/Host) is NOT the source: it lacks SEV_NPA and
+# EDMS_DigitalSignature_DocumentStatus, which the generator writes.
+History
+EventLogger
+DirectoryIntegration
+FossMailTransport
+FossMailTransportLite
+InternetMailTransport
+Requests
+RequestsNBU
+WCO
+TicketAuthentication
+FossLook
+Cleaning
+WebXsp
+NotificationsRouting
+NBUGate
+DocumentDiscussion
+ProductDemo
+CryptoCertificatesCenter
+CalculatedFields
+OCR
+OCRTesseract
+WebPortalIntegration
+EDMS.ECity
+OnlineEditor
+NBUPortal
+MiddleEast
+MiddleEastExtendedDocuments
+MobileID
+EDI
+WebPortalApproval
+FossDocMail.Express
+Vchasno
+ControllableDocument
+DocumentTransferJournal
+WorkStatistics
+UserLicensingBySerialNumber
+EDMS_Projects
+EDMS_Reminders
+EDMS_InternalNotes
+EDMS_Resolutions
+EDMS_CitizenRequests
+SEV
+SEV_NPA
+DocumentArchive
+EDMS_Assistants
+EDMS_BarcodingDocuments
+EDMS_DigitalSignature
+EDMS_DigitalSignature_DocumentStatus
+EDMS_Workflows_StoreActingUsersInWorkflowPoints
+EDMS_Workflows_ShortCode_ExecutorIsWorkflowAuthor
+EDMS_ApprovalWithDepartmentsHeads
+EDMS_Workflows_RestrictFreeRoutingByGroups
+EDMS_Workflows_ExecutionStatus
