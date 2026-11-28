@@ -1,0 +1,17 @@
+﻿<FossDocApplicationServerLicense xmlns="http://www.foss.kharkov.ua/FossDoc/ApplicationServer/License">
+  <ID>9d0f6a4e-5c1b-4b7e-8a52-3f1c0e7d2b64</ID>
+  <Type>FossDoc</Type>
+  <MaxUserAccounts>20</MaxUserAccounts>
+  <SchemaExtendingAllowed>true</SchemaExtendingAllowed>
+  <Info>
+    <Commercial>true</Commercial>
+    <LicenseOwner>ТОВ Тест</LicenseOwner>
+    <Localization>uk-UA</Localization>
+    <DigitalSignatureUsersCount>5</DigitalSignatureUsersCount>
+    <Version>7.4</Version>
+    <EDMS_Resolutions>true</EDMS_Resolutions>
+    <EventLogger>true</EventLogger>
+    <MobileID>true</MobileID>
+    <EDMS_DigitalSignature>true</EDMS_DigitalSignature>
+  </Info>
+</FossDocApplicationServerLicense>

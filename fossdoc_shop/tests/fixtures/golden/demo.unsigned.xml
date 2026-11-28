@@ -1,0 +1,43 @@
+﻿<FossDocApplicationServerLicense xmlns="http://www.foss.kharkov.ua/FossDoc/ApplicationServer/License">
+  <ID>2acaed4e-d440-4a63-9a1f-b48501b5f7b4</ID>
+  <Type>Generic</Type>
+  <MaxUserAccounts>5</MaxUserAccounts>
+  <SchemaExtendingAllowed>true</SchemaExtendingAllowed>
+  <Info>
+    <LicenseOwner>Іван Петренко</LicenseOwner>
+    <ExpireDate>04/25/2027 11:04:41</ExpireDate>
+    <ExpireDateNotProlongable>true</ExpireDateNotProlongable>
+    <DigitalSignatureUsersCount>1</DigitalSignatureUsersCount>
+    <Version>7.4</Version>
+    <History>true</History>
+    <EventLogger>true</EventLogger>
+    <DirectoryIntegration>true</DirectoryIntegration>
+    <InternetMailTransport>true</InternetMailTransport>
+    <WebXsp>true</WebXsp>
+    <NotificationsRouting>true</NotificationsRouting>
+    <DocumentDiscussion>true</DocumentDiscussion>
+    <CalculatedFields>true</CalculatedFields>
+    <OCRTesseract>true</OCRTesseract>
+    <EDI>true</EDI>
+    <Vchasno>true</Vchasno>
+    <ControllableDocument>true</ControllableDocument>
+    <DocumentTransferJournal>true</DocumentTransferJournal>
+    <WorkStatistics>true</WorkStatistics>
+    <EDMS_CitizenRequests>true</EDMS_CitizenRequests>
+    <EDMS_Projects>true</EDMS_Projects>
+    <EDMS_Reminders>true</EDMS_Reminders>
+    <EDMS_InternalNotes>true</EDMS_InternalNotes>
+    <EDMS_Resolutions>true</EDMS_Resolutions>
+    <SEV>true</SEV>
+    <SEV_NPA>true</SEV_NPA>
+    <EDMS_Assistants>true</EDMS_Assistants>
+    <EDMS_BarcodingDocuments>true</EDMS_BarcodingDocuments>
+    <EDMS_Workflows_StoreActingUsersInWorkflowPoints>true</EDMS_Workflows_StoreActingUsersInWorkflowPoints>
+    <EDMS_Workflows_ShortCode_ExecutorIsWorkflowAuthor>true</EDMS_Workflows_ShortCode_ExecutorIsWorkflowAuthor>
+    <EDMS_ApprovalWithDepartmentsHeads>true</EDMS_ApprovalWithDepartmentsHeads>
+    <EDMS_Workflows_RestrictFreeRoutingByGroups>true</EDMS_Workflows_RestrictFreeRoutingByGroups>
+    <EDMS_Workflows_ExecutionStatus>true</EDMS_Workflows_ExecutionStatus>
+    <EDMS_DigitalSignature>true</EDMS_DigitalSignature>
+    <EDMS_DigitalSignature_DocumentStatus>true</EDMS_DigitalSignature_DocumentStatus>
+  </Info>
+</FossDocApplicationServerLicense>

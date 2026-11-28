@@ -164,3 +164,4 @@ QR коди,QR codes
 "Назва організації: від 2 до 100 символів, літери, цифри, пробіл та . , - ' "" & ( ) / №.","Name of the organisation: 2 to 100 characters, letters, digits, a space and . , - ' "" & ( ) / №."
 Ви вже зарезервували максимальну кількість адрес. Завершіть замовлення або зачекайте.,You already hold the most addresses allowed. Finish an order or wait.
 Час резервування та ліміт адрес на акаунт мають бути не менше 1.,The reservation time and the limit of addresses per account must be at least 1.
+Термін оренди сервера має бути не менше 1 місяця.,The term of a server rental must be at least 1 month.

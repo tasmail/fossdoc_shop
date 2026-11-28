@@ -6,8 +6,10 @@ with a flag for every licensed module, the owner, the localization, the version 
 users of the digital signature. This module writes the same document for the lines of an order and signs it with
 the private key of the version, which lives in the Password field of FossDoc Shop Settings (never in the code).
 
-An order gets a licence only when every line is known (see MODULE_TAGS) and the key is set; a rental and anything
-else is left to a manager, and the letter to the customer says that he will be contacted.
+An order gets a licence only when every line is known (see MODULE_TAGS) and the key is set; anything else is left
+to a manager, and the letter to the customer says that he will be contacted. The one exception is the rental of a
+hosted server (an order with a server address while the hosting is switched on): it gets the `rental` profile, the
+licence of a server that the shop itself prepares, valid for the term of the setting (see rental_spec).
 """
 
 import base64
@@ -15,9 +17,10 @@ import hashlib
 import html
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 import frappe
+from dateutil.relativedelta import relativedelta
 from frappe import _
 from lxml import etree
 
@@ -65,6 +68,19 @@ DEMO_TAGS = [
 	"EDMS_DigitalSignature_DocumentStatus",
 ]
 
+# The licence of a rental of a hosted server: the key set of the demo, every module of the shop and the keys of the
+# sold modules that the shop had no element for. The keys are the ones the generator of the product writes
+# (Foss.FossDoc.Licensing.Generator.GUI, Controls/*); a test pins them. A rental does not get the keys that the
+# generator also knows but the shop does not sell as a module of the calculator (see RENTAL_MODULE_TAGS).
+RENTAL_EXTRA_TAGS = [
+	"MobileID",
+	"DocumentArchive",
+	"WebPortalIntegration",
+	"WebPortalApproval",
+	"OnlineEditor",
+]
+PROFILES = ("purchase", "demo", "rental")
+
 SEAT = "FD-SEAT"
 ECP_SEAT = "FD-ECP-SEAT"
 RENT_SEAT = "FD-RENT-SEAT"
@@ -101,9 +117,42 @@ MODULE_TAGS: dict[str, list[str] | None] = {
 	"qrcode": None,
 	"execution_status": None,
 }
+# The module ids of the old calculator (ModulesInformer.xml) -> the elements of `Info` that a rental has for them.
+# The ones that MODULE_TAGS leaves unknown (a purchase of them is still left to a manager) are matched with the
+# keys of the generator of the product by its own names: the module "assistants" is EDMS_Assistants, the archive
+# server DocumentArchive, the execution state EDMS_Workflows_ExecutionStatus, the QR codes
+# EDMS_BarcodingDocuments (the key of the QR code schema of the server), the integration with SEV SEV and SEV_NPA
+# (the second is the "NPA projects" add-on of the first), the web portal WebPortalIntegration and
+# WebPortalApproval (the generator has the two; which of them the module "web portal" means is not knowable
+# from the code, so a rental has both), the recognition OCRTesseract (the engine of the server that is used when
+# this key is set; the key OCR alone, the other engine, is not given).
+RENTAL_ONLY_TAGS: dict[str, list[str]] = {
+	"assistant": ["EDMS_Assistants"],
+	"web_portal": ["WebPortalIntegration", "WebPortalApproval"],
+	"sev": ["SEV", "SEV_NPA"],
+	"scanning": ["OCRTesseract"],
+	"archive": ["DocumentArchive"],
+	"qrcode": ["EDMS_BarcodingDocuments"],
+	"execution_status": ["EDMS_Workflows_ExecutionStatus"],
+}
 # Lines that change nothing in the licence: databases, services, the providers of the digital signature.
 NEUTRAL_PREFIXES = ("FD-DB-", "FD-SRV-")
 DIGITAL_SIGNATURE_TAG = "EDMS_DigitalSignature"
+
+RENTAL_MODULE_TAGS: dict[str, list[str]] = {
+	module: (tags if tags is not None else RENTAL_ONLY_TAGS[module]) for module, tags in MODULE_TAGS.items()
+}
+
+
+def _rental_tags() -> list[str]:
+	tags = list(DEMO_TAGS)
+	for extra in [*[tag for known in RENTAL_MODULE_TAGS.values() for tag in known], *RENTAL_EXTRA_TAGS]:
+		if extra not in tags:
+			tags.append(extra)
+	return tags
+
+
+RENTAL_TAGS = _rental_tags()
 
 
 @dataclass
@@ -115,7 +164,17 @@ class Spec:
 	version: str
 	ecp_users: int = 0
 	tags: list[str] = field(default_factory=list)
-	expires: datetime | None = None  # a demo licence has an end that cannot be prolonged
+	# a demo licence has an end that cannot be prolonged; a rental one has an end that can
+	expires: datetime | None = None
+	profile: str | None = None  # purchase | demo | rental; None is read from `expires` as the code always did
+
+	def __post_init__(self):
+		if self.profile is None:
+			self.profile = "demo" if self.expires is not None else "purchase"
+		if self.profile not in PROFILES:
+			raise ValueError(f"unknown licence profile: {self.profile}")
+		if self.profile != "purchase" and self.expires is None:
+			raise ValueError(f"the {self.profile} licence has an end")
 
 	def lines(self) -> list[str]:
 		"""The parameters in words, for the letter and the order."""
@@ -123,19 +182,45 @@ class Spec:
 		if self.ecp_users:
 			out.append(_("Користувачів з ЕЦП: {0}").format(self.ecp_users))
 		out.append(_("Версія сервера: {0}").format(self.version))
-		if self.tags:
+		# a rental has every module: its list would be the whole key set
+		if self.tags and self.profile != "rental":
 			out.append(_("Модулі: {0}").format(", ".join(self.tags)))
 		return out
 
 
-def spec_from_lines(lines: list[dict], owner: str, version: str) -> Spec | None:
-	"""The licence of the lines of an order [{item_code, qty}], or None when it cannot be made automatically."""
+@dataclass
+class Rental:
+	"""The terms of the rental licence of a hosted server: the number of months and the moment of the payment."""
+
+	months: int
+	paid_at: datetime | None = None  # UTC, naive; the clock at the moment of the call when not given
+
+
+def rental_spec(owner: str, users: int, version: str, rental: Rental) -> Spec:
+	"""The `rental` licence: N users, every module, no users of the digital signature, an end in UTC that is
+	the moment of the payment plus the months (the day is kept or, in a shorter month, its last day)."""
+	paid_at = rental.paid_at or datetime.now(timezone.utc).replace(tzinfo=None)
+	return Spec(
+		owner=owner,
+		users=users,
+		version=version,
+		tags=list(RENTAL_TAGS),
+		expires=paid_at.replace(microsecond=0) + relativedelta(months=int(rental.months)),
+		profile="rental",
+	)
+
+
+def spec_from_lines(lines: list[dict], owner: str, version: str, rental: Rental | None = None) -> Spec | None:
+	"""The licence of the lines of an order [{item_code, qty}], or None when it cannot be made automatically.
+
+	The rental item gets a licence only when `rental` says that the order is a hosted rental (the caller decides it);
+	then the order may hold nothing else that is licensed. Without `rental` a rental is left to a manager, as before."""
+	if any(line["item_code"] == RENT_SEAT for line in lines):
+		return _rental_from_lines(lines, owner, version, rental) if rental else None
 	users = ecp_users = 0
 	tags: list[str] = []
 	for line in lines:
 		code, qty = line["item_code"], int(line.get("qty") or 0)
-		if code == RENT_SEAT:
-			return None
 		if code == SEAT:
 			users += qty
 		elif code == ECP_SEAT:
@@ -157,6 +242,20 @@ def spec_from_lines(lines: list[dict], owner: str, version: str) -> Spec | None:
 	return Spec(owner=owner, users=users, version=version, ecp_users=ecp_users, tags=tags)
 
 
+def _rental_from_lines(lines: list[dict], owner: str, version: str, rental: Rental) -> Spec | None:
+	"""A rental order is the rental item and the neutral lines (databases, services); anything else is left to a manager."""
+	users = 0
+	for line in lines:
+		code = line["item_code"]
+		if code == RENT_SEAT:
+			users += int(line.get("qty") or 0)
+		elif not code.startswith(NEUTRAL_PREFIXES):
+			return None
+	if users <= 0:
+		return None
+	return rental_spec(owner, users, version, rental)
+
+
 # The XML ---------------------------------------------------------------------------------------------------
 
 
@@ -169,7 +268,7 @@ def _element(parent, name: str, text: str):
 def build_document(spec: Spec, license_id: str):
 	"""The unsigned licence, in the order of elements that the generator of the product writes."""
 	root = etree.Element(f"{{{LICENSE_NS}}}{ROOT_TAG}", nsmap={None: LICENSE_NS})
-	demo = spec.expires is not None
+	demo = spec.profile == "demo"
 	_element(root, "ID", license_id)
 	_element(root, "Type", DEMO_TYPE if demo else LICENSE_TYPE)
 	_element(root, "MaxUserAccounts", str(spec.users))
@@ -182,6 +281,8 @@ def build_document(spec: Spec, license_id: str):
 	else:
 		_element(info, "Commercial", "true")
 		_element(info, "LicenseOwner", spec.owner)
+		if spec.profile == "rental":  # the place of the generator: after the owner, before the localization
+			_element(info, "ExpireDate", spec.expires.strftime(EXPIRE_FORMAT))
 		_element(info, "Localization", LOCALIZATION)
 	if spec.ecp_users:
 		_element(info, "DigitalSignatureUsersCount", str(spec.ecp_users))
@@ -283,13 +384,27 @@ def license_key() -> str:
 	return html.unescape(value).strip()
 
 
+def hosted_rental(order) -> Rental | None:
+	"""The terms of the rental licence of the order, or None when it is not a hosted rental: the order has a server
+	address AND the hosting is switched on. An older rental order and the "off" mode are left as they always were."""
+	if not order.get("hosting_subdomain"):
+		return None
+	from fossdoc_shop.hosting import store
+
+	config = store.settings()
+	return Rental(months=config["rental_months"]) if config["enabled"] else None
+
+
 def order_spec(order) -> Spec | None:
 	version = license_version()
 	if not version or not license_key():
 		return None
 	lines = [{"item_code": row.item_code, "qty": row.qty} for row in order.get("items") or []]
 	owner = order.get("customer_name") or order.get("customer") or ""
-	return spec_from_lines(lines, owner, version)
+	rental = hosted_rental(order)
+	if rental and any(line["item_code"] == RENT_SEAT for line in lines):
+		owner = order.get("hosting_org_name") or owner
+	return spec_from_lines(lines, owner, version, rental)
 
 
 def issued_file(order_name: str) -> str | None:
@@ -356,6 +471,7 @@ def demo_spec(owner: str, now: datetime | None = None) -> Spec | None:
 		ecp_users=int(row.get("demo_ecp_users") or 0),
 		tags=list(DEMO_TAGS),
 		expires=frappe.utils.add_months(start, months).replace(microsecond=0),
+		profile="demo",
 	)
 
 
