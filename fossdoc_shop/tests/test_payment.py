@@ -240,6 +240,30 @@ class TestSendPaymentLetter(FrappeTestCase):
 		get_doc.assert_called_once_with("Notification", PAYMENT_NOTIFICATION)
 		sendmail.assert_called_once()
 
+	def send_with_a_licence(self, hosted):
+		with (
+			patch("frappe.get_doc"),
+			patch("frappe.sendmail") as sendmail,
+			patch("frappe.attach_print", return_value={"fname": "x.pdf", "fcontent": b""}),
+			patch("frappe.render_template", return_value="letter"),
+			patch("fossdoc_shop.licensing.issued_file", return_value="FILE-1"),
+			patch("fossdoc_shop.hosting.cart.is_hosted_order", return_value=hosted),
+		):
+			frappe.get_doc.return_value.get_content.return_value = b"<xml/>"
+			overrides.send_payment_letter(request())
+		return [a["fname"] for a in sendmail.call_args.kwargs["attachments"]]
+
+	def test_the_licence_goes_to_the_customer_only_for_an_order_without_a_server(self):
+		self.assertEqual(self.send_with_a_licence(hosted=False), ["x.pdf", "License.xml"])
+		self.assertEqual(self.send_with_a_licence(hosted=True), ["x.pdf"])  # it goes to the server
+
+	def test_an_order_is_hosted_when_it_holds_a_server_address(self):
+		from fossdoc_shop.hosting import cart
+
+		self.assertFalse(cart.is_hosted_order("SAL-ORD-NONE"))
+		with patch.object(frappe.db, "get_value", return_value="acmecorp"):
+			self.assertTrue(cart.is_hosted_order("SAL-ORD-1"))
+
 	def test_nothing_is_sent_for_another_document_or_without_an_address(self):
 		with patch("frappe.get_doc") as get_doc:
 			overrides.send_payment_letter(request(reference_doctype="Sales Invoice"))

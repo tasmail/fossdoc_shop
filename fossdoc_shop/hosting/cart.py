@@ -84,6 +84,13 @@ def is_rental_order(doc) -> bool:
 	return any(row.get("item_code") == RENTAL_ITEM for row in doc.get("items") or [])
 
 
+def is_hosted_order(name: str) -> bool:
+	"""Whether the Sales Order is the order of a rented server (it holds a server address)."""
+	if not frappe.get_meta("Sales Order").has_field(SUBDOMAIN):
+		return False
+	return bool(frappe.db.get_value("Sales Order", name, SUBDOMAIN))
+
+
 def open_cart_quotation(user: str) -> str | None:
 	"""The open cart of the user: the Quotation that Webshop reads (`_get_cart_quotation`), or None."""
 	found = frappe.get_all(

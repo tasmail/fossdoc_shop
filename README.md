@@ -99,7 +99,8 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
   was frozen with the reservation. Webshop places the order inside `system_permissions()`, where the session user is the
   Administrator, so the account is the `contact_email` of the order (the cart's user). Once a Payment Request of an order exists
   the hosting fields of the order do not change. The payment letter of an order with a server tells that the server is being
-  prepared and gives no licence text; a letter made before this change is replaced once by the migration.
+  prepared, gives no licence text and carries no licence file (it goes to the server); a letter made before this change is
+  replaced once by the migration.
 
 The rules and the races are tested without a site (`tests/test_hosting_validate.py`, `tests/test_hosting_reservation.py`); the
 DocTypes, the lock, the methods and the cart are tested in the bench (`tests/test_hosting_site.py`, `tests/test_hosting_cart.py`,

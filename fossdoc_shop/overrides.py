@@ -256,6 +256,7 @@ def send_payment_letter(request):
 	if request.get("reference_doctype") != "Sales Order" or not request.get("email_to"):
 		return
 	from fossdoc_shop import licensing
+	from fossdoc_shop.hosting.cart import is_hosted_order
 	from fossdoc_shop.setup import PAYMENT_NOTIFICATION
 
 	# the letter is made in the language of the order (the language that the buyer chose on the site)
@@ -272,7 +273,10 @@ def send_payment_letter(request):
 					request.doctype, request.name, print_format=notification.print_format, doc=request
 				)
 			)
-		licence_file = licensing.issued_file(request.reference_name)
+		# the licence of a rented server goes to the server, not to the customer (the letter says the server is prepared)
+		licence_file = (
+			None if is_hosted_order(request.reference_name) else licensing.issued_file(request.reference_name)
+		)
 		if licence_file:
 			file = frappe.get_doc("File", licence_file)
 			attachments.append({"fname": licensing.LICENSE_FILE, "fcontent": file.get_content()})
