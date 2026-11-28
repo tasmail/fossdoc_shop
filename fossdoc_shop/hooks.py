@@ -21,11 +21,13 @@ jinja = {
 
 after_install = [
 	"fossdoc_shop.orders.ensure_item_fields",
+	"fossdoc_shop.hosting.cart.ensure_fields",
 	"fossdoc_shop.setup.ensure_calculation_mail",
 	"fossdoc_shop.setup.ensure_payment_mail",
 ]
 after_migrate = [
 	"fossdoc_shop.orders.ensure_item_fields",
+	"fossdoc_shop.hosting.cart.ensure_fields",
 	"fossdoc_shop.setup.ensure_calculation_mail",
 	"fossdoc_shop.setup.ensure_payment_mail",
 	"fossdoc_shop.rates.refresh",
@@ -41,7 +43,10 @@ doc_events = {
 	},
 	"Sales Order": {
 		"before_insert": "fossdoc_shop.orders.set_language",
-		"before_validate": "fossdoc_shop.orders.limit_quantities",
+		"before_validate": [
+			"fossdoc_shop.orders.limit_quantities",
+			"fossdoc_shop.hosting.cart.check_order",
+		],
 	},
 }
 

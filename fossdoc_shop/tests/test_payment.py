@@ -44,13 +44,13 @@ def request(**values):
 	)
 
 
-def with_the_order():
+def with_the_order(**extra):
 	"""frappe.get_doc that knows the sales order and gives everything else back to Frappe."""
 	original = frappe.get_doc
 
 	def get_doc(*args, **kwargs):
 		if args and args[0] == "Sales Order":
-			return frappe._dict(ORDER)
+			return frappe._dict({**ORDER, **extra})
 		return original(*args, **kwargs)
 
 	return patch("frappe.get_doc", side_effect=get_doc)
@@ -95,7 +95,7 @@ class TestPaymentMail(FrappeTestCase):
 		)
 
 	def test_a_migration_keeps_the_edits_of_a_manager_and_refresh_puts_the_texts_back(self):
-		edited = "{# fossdoc_shop fossdoc-licence fossdoc-i18n #}<p>edited</p>"
+		edited = "{# fossdoc_shop fossdoc-licence fossdoc-i18n fossdoc-hosting #}<p>edited</p>"
 		frappe.db.set_value("Notification", PAYMENT_NOTIFICATION, "message", edited)
 
 		ensure_payment_mail()
@@ -121,6 +121,59 @@ class TestPaymentMail(FrappeTestCase):
 		self.assertIn("Acme &lt;b&gt;Co&lt;/b&gt;", html)
 		self.assertNotIn("<script>", html)
 		self.assertNotIn("Audit <i>X</i>", html)
+
+	def test_the_letter_of_a_rented_server_says_it_is_being_prepared_in_each_language_and_gives_no_licence_text(
+		self,
+	):
+		message = frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message")
+		expected = {
+			"uk": (
+				"Оплату отримано. Ваш сервер готується; ми надішлемо лист, коли він буде готовий.",
+				"Адреса вашого сервера:",
+			),
+			"ru": (
+				"Оплата получена. Ваш сервер готовится; мы отправим письмо, когда он будет готов.",
+				"Адрес вашего сервера:",
+			),
+			"en": (
+				"Payment received. Your server is being prepared; we will e-mail you when it is ready.",
+				"The address of your server:",
+			),
+		}
+		for lang, (prepared, address) in expected.items():
+			use_language(self, lang)
+			with with_the_order(
+				hosting_subdomain="acmecorp",
+				items=[
+					{"item_code": "FD-RENT-SEAT", "item_name": "Rental", "qty": 3, "rate": 10, "amount": 30}
+				],
+			):
+				html = frappe.render_template(message, {"doc": request()})
+			self.assertIn(prepared, html, lang)
+			self.assertIn(address, html, lang)
+			self.assertIn("https://acmecorp.fossdoc.com", html, lang)
+			# no "the licence will be prepared by a manager", no installers, no instruction for a local install
+			for gone in ("менеджер", "manager", "менеджер", "howtoinstall", "License.xml"):
+				self.assertNotIn(gone, html, (lang, gone))
+			self.assertIn("SAL-ORD-1", html)  # the rest of the letter stays
+
+	def test_the_letter_of_an_order_without_a_server_keeps_its_text(self):
+		message = frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message")
+
+		with with_the_order():
+			html = frappe.render_template(message, {"doc": request()})
+
+		self.assertIn("Ліцензію для вашого замовлення підготує менеджер", html)
+		self.assertNotIn("fossdoc.com", html)
+		self.assertNotIn("Ваш сервер готується", html)
+
+	def test_a_letter_made_before_the_servers_is_replaced_once_by_the_migration(self):
+		old = "{# fossdoc_shop fossdoc-licence fossdoc-i18n #}<p>old</p>"
+		frappe.db.set_value("Notification", PAYMENT_NOTIFICATION, "message", old)
+
+		ensure_payment_mail()
+
+		self.assertIn("fossdoc-hosting", frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message"))
 
 	def test_the_letter_and_the_pdf_follow_the_language_of_the_order(self):
 		message = frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message")
@@ -191,6 +244,30 @@ class TestSendPaymentLetter(FrappeTestCase):
 
 		get_doc.assert_called_once_with("Notification", PAYMENT_NOTIFICATION)
 		sendmail.assert_called_once()
+
+	def send_with_a_licence(self, hosted):
+		with (
+			patch("frappe.get_doc"),
+			patch("frappe.sendmail") as sendmail,
+			patch("frappe.attach_print", return_value={"fname": "x.pdf", "fcontent": b""}),
+			patch("frappe.render_template", return_value="letter"),
+			patch("fossdoc_shop.licensing.issued_file", return_value="FILE-1"),
+			patch("fossdoc_shop.hosting.cart.is_hosted_order", return_value=hosted),
+		):
+			frappe.get_doc.return_value.get_content.return_value = b"<xml/>"
+			overrides.send_payment_letter(request())
+		return [a["fname"] for a in sendmail.call_args.kwargs["attachments"]]
+
+	def test_the_licence_goes_to_the_customer_only_for_an_order_without_a_server(self):
+		self.assertEqual(self.send_with_a_licence(hosted=False), ["x.pdf", "License.xml"])
+		self.assertEqual(self.send_with_a_licence(hosted=True), ["x.pdf"])  # it goes to the server
+
+	def test_an_order_is_hosted_when_it_holds_a_server_address(self):
+		from fossdoc_shop.hosting import cart
+
+		self.assertFalse(cart.is_hosted_order("SAL-ORD-NONE"))
+		with patch.object(frappe.db, "get_value", return_value="acmecorp"):
+			self.assertTrue(cart.is_hosted_order("SAL-ORD-1"))
 
 	def test_nothing_is_sent_for_another_document_or_without_an_address(self):
 		with patch("frappe.get_doc") as get_doc:

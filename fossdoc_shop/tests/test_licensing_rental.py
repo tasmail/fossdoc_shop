@@ -374,6 +374,12 @@ class TestHostedRentalOrder(FakeSettingsMixin, FrappeTestCase):
 			self.addCleanup(frappe.delete_doc, "Customer", doc.name, force=True)
 			customer = [doc.name]
 		delivery = frappe.utils.add_days(frappe.utils.nowdate(), 7)
+		if subdomain and not frappe.db.exists("Hosted Domain", subdomain):
+			# `hosting_subdomain` is a link to the reserved name (hosting/cart.py): the row must exist
+			frappe.get_doc({"doctype": "Hosted Domain", "subdomain": subdomain, "status": "reserved"}).insert(
+				ignore_permissions=True
+			)
+			self.addCleanup(frappe.delete_doc, "Hosted Domain", subdomain, force=True)
 		order = frappe.get_doc(
 			{
 				"doctype": "Sales Order",

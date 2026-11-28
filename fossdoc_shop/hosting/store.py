@@ -81,3 +81,13 @@ class FrappeStore(reservation.Store):
 
 	def update(self, name: str, values: dict) -> None:
 		frappe.db.set_value(DOCTYPE, name, values, update_modified=True)
+
+
+def release(name: str, account: str, now) -> None:
+	"""End the reservation of a name that the account holds and that is not ordered: it stops counting to the limit.
+	The row stays (a name is never deleted) and, as an expired reservation, is free for any account to claim."""
+	if frappe.db.get_value(DOCTYPE, name, ["status", "account"], as_dict=True) == {
+		"status": reservation.RESERVED,
+		"account": account,
+	}:
+		frappe.db.set_value(DOCTYPE, name, "expires_at", now, update_modified=True)

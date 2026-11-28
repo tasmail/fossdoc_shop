@@ -6,6 +6,7 @@ a site in test_hosting_validate.py and test_hosting_reservation.py.
 
 import threading
 from datetime import timedelta
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -159,6 +160,14 @@ class TestFrappeStore(HostingCase):
 
 
 class TestApi(HostingCase):
+	def setUp(self):
+		super().setUp()
+		# the cart of the customer is made in tests/test_hosting_cart.py; here only the reservation is checked
+		for target, value in (("open_cart_quotation", "QTN-NONE"), ("quotation_has_rental", True)):
+			patcher = patch.object(api.cart, target, return_value=value)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+
 	def test_only_enabled_is_open_to_a_guest_and_only_the_two_methods_are_whitelisted(self):
 		self.assertIn(api.enabled, frappe.guest_methods)
 		self.assertNotIn(api.save_cart_fields, frappe.guest_methods)

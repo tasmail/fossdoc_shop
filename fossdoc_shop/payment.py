@@ -8,6 +8,8 @@ import re
 
 import frappe
 
+from fossdoc_shop.hosting import cart, validate
+
 SUBJECT_MARK = "Оплату замовлення"
 
 
@@ -23,6 +25,7 @@ def payment_order(doc) -> dict | None:
 	if doc.get("reference_doctype") != "Sales Order" or not doc.get("reference_name"):
 		return None
 	order = frappe.get_doc("Sales Order", doc.get("reference_name"))
+	subdomain = order.get("hosting_subdomain") if cart.hosted(order) else None
 	return {
 		"name": order.name,
 		"language": order.get("language") or frappe.local.lang,
@@ -30,6 +33,8 @@ def payment_order(doc) -> dict | None:
 		"currency": order.get("currency") or doc.get("currency"),
 		"customer": order.get("customer_name") or order.get("customer"),
 		"address": _lines(order.get("address_display")),
+		# an order of a rented server: the letter tells that the server is being prepared (no licence goes to the customer)
+		"hosting_address": f"https://{validate.derived_domain(subdomain)}" if subdomain else None,
 		"items": [
 			{
 				"name": row.get("item_name") or row.get("item_code"),

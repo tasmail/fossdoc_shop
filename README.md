@@ -89,5 +89,19 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
   (`hosting/store.py` is the Frappe one). `hosting/api.py` whitelists two methods only: `enabled` (open to a guest, one boolean) and
   `save_cart_fields` (a logged-in customer; the e-mail of the administrator is the one of the session).
 
+- M2, `hosting/cart.py`: the same four custom fields on the Quotation and the Sales Order (`hosting_subdomain`, `hosting_org_name`,
+  `hosting_admin_email`, `hosting_state`; not `no_copy`, so the standard mapper copies them when Webshop makes the order; no hook
+  copies them). `save_cart_fields` keeps the validated values on the open cart of the customer; the e-mail is the one of the
+  session user, the request cannot carry one. The check on the Sales Order (`before_validate`) runs only for a placed order of the
+  cart (order type "Shopping Cart") that holds the rental item `FD-RENT-SEAT`, while `Hosting Settings.enabled` is on: a manual
+  order, an old order or an order of other items is never touched. It needs a valid name that is still reserved for the account of
+  the cart (an expired reservation stays valid until somebody takes the name over), a valid organisation name and the e-mail that
+  was frozen with the reservation. Webshop places the order inside `system_permissions()`, where the session user is the
+  Administrator, so the account is the `contact_email` of the order (the cart's user). Once a Payment Request of an order exists
+  the hosting fields of the order do not change. The payment letter of an order with a server tells that the server is being
+  prepared, gives no licence text and carries no licence file (it goes to the server); a letter made before this change is
+  replaced once by the migration.
+
 The rules and the races are tested without a site (`tests/test_hosting_validate.py`, `tests/test_hosting_reservation.py`); the
-DocTypes, the lock and the methods are tested in the bench (`tests/test_hosting_site.py`).
+DocTypes, the lock, the methods and the cart are tested in the bench (`tests/test_hosting_site.py`, `tests/test_hosting_cart.py`,
+which makes the company and the item groups with ERPNext's own `before_tests` on a bare site).
