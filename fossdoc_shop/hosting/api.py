@@ -59,6 +59,10 @@ def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
 	quotation = cart.open_cart_quotation(frappe.session.user)
 	if not quotation or not cart.quotation_has_rental(quotation):
 		frappe.throw(_("У кошику немає оренди сервера."), frappe.ValidationError)
+	previous = frappe.db.get_value("Quotation", quotation, cart.SUBDOMAIN)
+	if previous and previous != subdomain:
+		# the cart's own old name ends first, so that changing the name never hits the limit of live reservations
+		store.release(previous, frappe.session.user, now_datetime())
 	outcome = reservation.reserve(
 		store.FrappeStore(),
 		account=frappe.session.user,
@@ -77,15 +81,11 @@ def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
 			frappe.ValidationError,
 		)
 	# the admin e-mail is the one of the session user, read above; never a value of the request
-	previous = frappe.db.get_value("Quotation", quotation, cart.SUBDOMAIN)
 	frappe.db.set_value(
 		"Quotation",
 		quotation,
 		{cart.SUBDOMAIN: subdomain, cart.ORG_NAME: org_name, cart.ADMIN_EMAIL: email},
 		update_modified=False,
 	)
-	if previous and previous != subdomain:
-		# the cart no longer holds the old name: let its reservation end so that it does not count to the limit
-		store.release(previous, frappe.session.user, now_datetime())
 	frappe.db.commit()
 	return {"subdomain": subdomain, "org_name": org_name, "expires_at": str(outcome.expires_at)}

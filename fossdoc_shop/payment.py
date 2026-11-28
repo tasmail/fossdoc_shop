@@ -8,7 +8,7 @@ import re
 
 import frappe
 
-from fossdoc_shop.hosting import validate
+from fossdoc_shop.hosting import cart, validate
 
 SUBJECT_MARK = "Оплату замовлення"
 
@@ -25,7 +25,7 @@ def payment_order(doc) -> dict | None:
 	if doc.get("reference_doctype") != "Sales Order" or not doc.get("reference_name"):
 		return None
 	order = frappe.get_doc("Sales Order", doc.get("reference_name"))
-	subdomain = order.get("hosting_subdomain")
+	subdomain = order.get("hosting_subdomain") if cart.hosted(order) else None
 	return {
 		"name": order.name,
 		"language": order.get("language") or frappe.local.lang,

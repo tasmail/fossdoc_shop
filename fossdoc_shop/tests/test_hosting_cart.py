@@ -98,6 +98,12 @@ class CartCase(FrappeTestCase):
 		frappe.db.commit()  # the reservation commits by itself, so the settings are put back for good
 
 	def clean(self):
+		for order in frappe.get_all(
+			"Sales Order", filters={"hosting_subdomain": ["like", "tstcart%"]}, pluck="name"
+		):
+			frappe.delete_doc("Sales Order", order, force=True, ignore_permissions=True)
+		for order in frappe.get_all("Sales Order", filters={"contact_email": ["in", [A, B]]}, pluck="name"):
+			frappe.delete_doc("Sales Order", order, force=True, ignore_permissions=True)
 		frappe.db.delete("Hosted Domain", {"name": ["like", "tstcart%"]})
 		frappe.db.delete("Quotation Item", {"parent": ["in", self.cart_names()]})
 		frappe.db.delete("Quotation", {"name": ["in", self.cart_names()]})
@@ -297,6 +303,41 @@ class TestSaveCartFields(CartCase):
 		self.assertEqual(live, 1)
 		self.assertEqual(frappe.db.count("Hosted Domain", {"account": A}), 3)  # no row is deleted
 
+	def test_a_name_change_at_the_limit_is_not_refused_because_of_the_carts_own_old_name(self):
+		self.make_cart(A)
+		frappe.set_user(A)
+		api.save_cart_fields("tstcart-one", "Acme")
+		frappe.set_user("Administrator")
+		reserve("tstcart-other", A)  # the account now holds 2 live reservations: the limit
+		frappe.set_user(A)
+
+		api.save_cart_fields("tstcart-two", "Acme")
+
+		live = frappe.get_all(
+			"Hosted Domain",
+			filters={"account": A, "status": "reserved", "expires_at": [">", now_datetime()]},
+			pluck="name",
+		)
+		self.assertEqual(sorted(live), ["tstcart-other", "tstcart-two"])
+
+	def test_the_cart_is_found_by_the_customers_of_the_user_when_he_has_a_contact(self):
+		quotation = self.make_cart(A)
+		self.assertEqual(cart.open_cart_quotation(A), quotation.name)  # no contact: the e-mail decides
+		contact = frappe.get_doc(
+			{
+				"doctype": "Contact",
+				"first_name": "Cart",
+				"email_ids": [{"email_id": A, "is_primary": 1}],
+				"links": [{"link_doctype": "Customer", "link_name": self.customer}],
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(frappe.delete_doc, "Contact", contact.name, force=True)
+
+		self.assertEqual(cart.cart_parties(A), [self.customer])
+		self.assertEqual(cart.open_cart_quotation(A), quotation.name)
+		frappe.db.set_value("Quotation", quotation.name, "party_name", "Another Customer")
+		self.assertIsNone(cart.open_cart_quotation(A))  # a cart of a customer that is not his
+
 	def test_the_messages_come_in_the_language_of_the_page(self):
 		self.make_cart(A)
 		frappe.set_user(A)
@@ -385,6 +426,39 @@ class TestOrderCheck(CartCase):
 		cart.check_order(self.good(contact_email=""))
 		frappe.set_user("Administrator")
 		self.refused(self.good(contact_email=""))  # nobody to hold it for
+
+	def test_stale_fields_on_an_order_without_the_rental_line_are_cleared_whatever_the_order_type(self):
+		for order_type in (cart.CART_ORDER_TYPE, "Sales"):
+			order = self.good(items=(("FD-SEAT", 2),), order_type=order_type)
+
+			cart.check_order(order)
+
+			self.assertEqual([order.get(f) for f in cart.FIELDS], [None] * 4, order_type)
+
+	def test_a_purchase_with_stale_fields_is_not_a_hosted_order_and_keeps_its_letter_and_licence(self):
+		from fossdoc_shop import payment
+
+		frappe.db.set_single_value(SETTINGS, "enabled", 0)
+		seat = self.order(items=(("FD-SEAT", 2),), order_type="Sales")
+		seat.delivery_date = add_days(nowdate(), 7)
+		seat.flags.ignore_permissions = True
+		seat.flags.ignore_mandatory = True
+		seat.insert()
+		self.assertFalse(cart.is_hosted_order(seat.name))
+		# the stale values come back on the stored order (a cart that had the rental): still not hosted
+		frappe.db.set_value("Sales Order", seat.name, cart.SUBDOMAIN, GOOD)
+		self.assertFalse(cart.is_hosted_order(seat.name))
+		self.assertIsNone(
+			payment.payment_order(frappe._dict(reference_doctype="Sales Order", reference_name=seat.name))[
+				"hosting_address"
+			]
+		)
+		rental = self.good(order_type="Sales")
+		rental.delivery_date = add_days(nowdate(), 7)
+		rental.flags.ignore_permissions = True
+		rental.flags.ignore_mandatory = True
+		rental.insert()
+		self.assertTrue(cart.is_hosted_order(rental.name))
 
 	def test_the_check_runs_in_the_hook_of_the_sales_order_before_validation(self):
 		hooks = frappe.get_hooks("doc_events")["Sales Order"]["before_validate"]

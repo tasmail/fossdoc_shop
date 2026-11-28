@@ -142,7 +142,12 @@ class TestPaymentMail(FrappeTestCase):
 		}
 		for lang, (prepared, address) in expected.items():
 			use_language(self, lang)
-			with with_the_order(hosting_subdomain="acmecorp"):
+			with with_the_order(
+				hosting_subdomain="acmecorp",
+				items=[
+					{"item_code": "FD-RENT-SEAT", "item_name": "Rental", "qty": 3, "rate": 10, "amount": 30}
+				],
+			):
 				html = frappe.render_template(message, {"doc": request()})
 			self.assertIn(prepared, html, lang)
 			self.assertIn(address, html, lang)

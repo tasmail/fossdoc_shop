@@ -85,20 +85,48 @@ def is_rental_order(doc) -> bool:
 
 
 def is_hosted_order(name: str) -> bool:
-	"""Whether the Sales Order is the order of a rented server (it holds a server address)."""
+	"""Whether the Sales Order is the order of a rented server: it holds a server address AND the rental line. Fields
+	that stayed on a cart after the rental line was removed do not make a purchase a hosted order."""
 	if not frappe.get_meta("Sales Order").has_field(SUBDOMAIN):
 		return False
-	return bool(frappe.db.get_value("Sales Order", name, SUBDOMAIN))
+	if not frappe.db.get_value("Sales Order", name, SUBDOMAIN):
+		return False
+	return bool(frappe.db.exists("Sales Order Item", {"parent": name, "item_code": RENTAL_ITEM}))
+
+
+def hosted(doc) -> bool:
+	"""The same for a loaded order."""
+	return bool(doc.get(SUBDOMAIN)) and is_rental_order(doc)
+
+
+def clear_stale_fields(doc):
+	"""A new order without the rental line holds no hosting values (they may come from a cart that had the rental)."""
+	for field in FIELDS:
+		if doc.get(field):
+			doc.set(field, None)
+
+
+def cart_parties(user: str) -> list[str]:
+	"""The customers of the user (the Contact with his e-mail), as Webshop's `get_party` finds them."""
+	return frappe.get_all(
+		"Dynamic Link",
+		filters={
+			"parenttype": "Contact",
+			"link_doctype": "Customer",
+			"parent": ["in", frappe.get_all("Contact", filters={"email_id": user}, pluck="name") or [""]],
+		},
+		pluck="link_name",
+	)
 
 
 def open_cart_quotation(user: str) -> str | None:
 	"""The open cart of the user: the Quotation that Webshop reads (`_get_cart_quotation`), or None."""
+	filters = {"contact_email": user, "order_type": CART_ORDER_TYPE, "docstatus": 0}
+	parties = cart_parties(user)
+	if parties:
+		filters["party_name"] = ["in", parties]
 	found = frappe.get_all(
-		"Quotation",
-		filters={"contact_email": user, "order_type": CART_ORDER_TYPE, "docstatus": 0},
-		order_by="modified desc",
-		limit_page_length=1,
-		pluck="name",
+		"Quotation", filters=filters, order_by="modified desc", limit_page_length=1, pluck="name"
 	)
 	return found[0] if found else None
 
@@ -112,6 +140,8 @@ def check_order(doc, method=None):
 	if not frappe.get_meta(doc.doctype).has_field(SUBDOMAIN):
 		return  # the code is deployed but the fields are not made yet (before the migration): no order is touched
 	freeze(doc)
+	if doc.is_new() and not is_rental_order(doc):
+		clear_stale_fields(doc)
 	if (
 		not doc.is_new()
 		or doc.get("amended_from")
