@@ -1,0 +1,71 @@
+"""The methods of the hosting reservation that the pages call. Only these two are whitelisted.
+
+`enabled` is the only one open to a guest and says one boolean. `save_cart_fields` is for a logged-in customer,
+rate-limited, takes the e-mail of the administrator from the session and never from the client, and returns only
+the normalised values it kept. The Quotation fields come with the next step (plan M2).
+"""
+
+import frappe
+from frappe import _
+from frappe.rate_limiter import rate_limit
+from frappe.utils import now_datetime
+
+from fossdoc_shop.hosting import reservation, store, validate
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+@rate_limit(limit=120, seconds=60)
+def enabled() -> bool:
+	"""Whether the subdomain step of the checkout is switched on (Hosting Settings, off by default)."""
+	return store.settings()["enabled"]
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=60, seconds=60 * 60)
+def save_cart_fields(subdomain: str, org_name: str):
+	"""Validate the name and the organisation and claim or renew the reservation of the name for the customer."""
+	config = store.settings()
+	if not config["enabled"]:
+		frappe.throw(_("Зараз вибрати адресу сервера не можна."), frappe.ValidationError)
+	if frappe.session.user == "Guest":
+		raise frappe.PermissionError
+	subdomain = subdomain if isinstance(subdomain, str) else ""
+	if validate.subdomain_rule(subdomain) is not None:
+		frappe.throw(
+			_(
+				"Цю адресу не можна використати: літери a-z, цифри та дефіс (не на початку й не в кінці), від 5 до 52 символів."
+			),
+			frappe.ValidationError,
+		)
+	org_name = validate.normalise_org_name(org_name if isinstance(org_name, str) else "")
+	if validate.org_name_problem(org_name):
+		frappe.throw(
+			_("Назва організації: від 2 до 100 символів, літери, цифри, пробіл та . , - ' \" & ( ) / №."),
+			frappe.ValidationError,
+		)
+	email = frappe.db.get_value("User", frappe.session.user, "email") or ""
+	if not validate.admin_email_valid(email):
+		frappe.throw(
+			_(
+				"Адреса пошти вашого облікового запису містить символи, які сервер не приймає (дозволені літери, цифри та . _ % + - до знака @). Зареєструйтеся з іншою адресою."
+			),
+			frappe.ValidationError,
+		)
+	outcome = reservation.reserve(
+		store.FrappeStore(),
+		account=frappe.session.user,
+		subdomain=subdomain,
+		org_name=org_name,
+		admin_email=email,
+		now=now_datetime(),
+		minutes=config["minutes"],
+		limit=config["limit"],
+	)
+	if outcome.kind == reservation.TAKEN:
+		frappe.throw(_("Ця адреса недоступна. Оберіть іншу."), frappe.ValidationError)
+	if outcome.kind == reservation.LIMIT:
+		frappe.throw(
+			_("Ви вже зарезервували максимальну кількість адрес. Завершіть замовлення або зачекайте."),
+			frappe.ValidationError,
+		)
+	return {"subdomain": subdomain, "org_name": org_name, "expires_at": str(outcome.expires_at)}

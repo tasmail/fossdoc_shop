@@ -1,0 +1,101 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:subdomain",
+ "creation": "2026-11-28 00:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "track_changes": 0,
+ "module": "FossDoc Shop",
+ "name": "Hosted Domain",
+ "owner": "Administrator",
+ "modified": "2026-11-28 00:00:00",
+ "modified_by": "Administrator",
+ "links": [],
+ "states": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "fields": [
+  {
+   "fieldname": "subdomain",
+   "label": "Subdomain",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "unique": 1,
+   "set_only_once": 1,
+   "in_list_view": 1,
+   "description": "The first label of the address: <name>.fossdoc.com. The name of the record; a record is never deleted, a used name is a tombstone."
+  },
+  {
+   "fieldname": "status",
+   "label": "Status",
+   "fieldtype": "Select",
+   "options": "reserved\nordered\ntombstone\nblocked",
+   "default": "reserved",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "blocked is set only by the owner (the host refused the name)."
+  },
+  {
+   "fieldname": "expires_at",
+   "label": "Expires at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "account",
+   "label": "Account",
+   "fieldtype": "Link",
+   "options": "User",
+   "in_standard_filter": 1,
+   "description": "The user who holds the reservation (the limit per account counts these).",
+   "search_index": 1
+  },
+  {
+   "fieldname": "customer",
+   "label": "Customer",
+   "fieldtype": "Link",
+   "options": "Customer"
+  },
+  {
+   "fieldname": "org_name",
+   "label": "Organisation name",
+   "fieldtype": "Data"
+  },
+  {
+   "fieldname": "admin_email",
+   "label": "Administrator e-mail",
+   "fieldtype": "Data",
+   "options": "Email",
+   "read_only": 1,
+   "description": "Personal data: kept out of the change history and of every log."
+  },
+  {
+   "fieldname": "first_order",
+   "label": "First order",
+   "fieldtype": "Link",
+   "options": "Sales Order"
+  }
+ ],
+ "field_order": [
+  "subdomain",
+  "status",
+  "expires_at",
+  "account",
+  "customer",
+  "org_name",
+  "admin_email",
+  "first_order"
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1
+  }
+ ]
+}

@@ -1,0 +1,54 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-11-28 00:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "hide_toolbar": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-11-28 00:00:00",
+ "modified_by": "Administrator",
+ "module": "FossDoc Shop",
+ "name": "Hosting Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "label": "Enabled",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "The choice of the server address in the checkout of a rental. Off: nothing changes for the customers."
+  },
+  {
+   "fieldname": "reservation_minutes",
+   "label": "Reservation, minutes",
+   "fieldtype": "Int",
+   "default": "30",
+   "description": "How long a chosen address is held for the customer who is in the checkout."
+  },
+  {
+   "fieldname": "max_reservations_per_account",
+   "label": "Reservations per account",
+   "fieldtype": "Int",
+   "default": "2",
+   "description": "The most addresses that one customer account may hold at the same time."
+  }
+ ],
+ "field_order": [
+  "enabled",
+  "reservation_minutes",
+  "max_reservations_per_account"
+ ]
+}

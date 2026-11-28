@@ -1,0 +1,81 @@
+"""The Frappe storage of the reservations: the DocType `Hosted Domain` and the settings `Hosting Settings`."""
+
+import hashlib
+from contextlib import contextmanager
+
+import frappe
+
+from fossdoc_shop.hosting import reservation
+
+DOCTYPE = "Hosted Domain"
+SETTINGS = "Hosting Settings"
+LOCK_SECONDS = 10
+_COLUMNS = ("status", "expires_at", "account", "org_name", "admin_email", "customer", "first_order")
+
+
+def settings() -> dict:
+	"""The switch and the limits, with the defaults of the plan for a value that is not set."""
+	get = frappe.db.get_single_value
+	return {
+		"enabled": bool(get(SETTINGS, "enabled")),
+		"minutes": int(get(SETTINGS, "reservation_minutes") or reservation.DEFAULT_MINUTES),
+		"limit": int(get(SETTINGS, "max_reservations_per_account") or reservation.DEFAULT_LIMIT),
+	}
+
+
+def lock_key(account: str) -> str:
+	return "fds_host:" + hashlib.sha1(f"{frappe.local.site}:{account}".encode()).hexdigest()
+
+
+class FrappeStore(reservation.Store):
+	@contextmanager
+	def transaction(self, account: str):
+		"""The lock of the account is the lock of the connection (GET_LOCK) as in `payment_state.document_lock`:
+		a row lock would not renew the snapshot that the transaction opened. Commit before the release."""
+		key = lock_key(account)
+		got = frappe.db.sql("SELECT GET_LOCK(%s, %s)", (key, LOCK_SECONDS))[0][0] == 1
+		if not got:
+			frappe.throw(
+				frappe._("Не вдалося зарезервувати адресу зараз. Спробуйте ще раз."), frappe.ValidationError
+			)
+		try:
+			frappe.db.commit()  # nothing is written yet: this only renews the snapshot
+			yield
+			frappe.db.commit()
+		except BaseException:
+			frappe.db.rollback()
+			raise
+		finally:
+			frappe.db.sql("SELECT RELEASE_LOCK(%s)", (key,))
+
+	def lock_row(self, name: str) -> dict | None:
+		# A locking read of a row that does not exist takes a gap lock, and several requests that hold one and
+		# then insert deadlock (found on MariaDB). So a missing row is read without a lock: the unique key decides.
+		if not frappe.db.sql("SELECT 1 FROM `tabHosted Domain` WHERE name = %s", (name,)):
+			return None
+		rows = frappe.db.sql(
+			f"SELECT name, {', '.join(f'`{c}`' for c in _COLUMNS)} FROM `tabHosted Domain` WHERE name = %s FOR UPDATE",
+			(name,),
+			as_dict=True,
+		)
+		return rows[0] if rows else None
+
+	def live_count(self, account: str, now, exclude: str) -> int:
+		return frappe.db.sql(
+			"SELECT COUNT(*) FROM `tabHosted Domain` WHERE status = %s AND account = %s AND expires_at > %s"
+			" AND name != %s",
+			(reservation.RESERVED, account, now, exclude),
+		)[0][0]
+
+	def insert(self, row: dict) -> None:
+		doc = frappe.get_doc(
+			{"doctype": DOCTYPE, "subdomain": row["name"], **{k: v for k, v in row.items() if k != "name"}}
+		)
+		try:
+			doc.insert(ignore_permissions=True)
+		except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
+			frappe.db.commit()  # nothing is written yet: this only renews the snapshot, so the next read sees the row
+			raise reservation.Duplicate(row["name"]) from None
+
+	def update(self, name: str, values: dict) -> None:
+		frappe.db.set_value(DOCTYPE, name, values, update_modified=True)

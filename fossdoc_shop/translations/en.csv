@@ -156,3 +156,11 @@ QR коди,QR codes
 "Оплату розпочато щойно. Якщо ви вже оплатили, підтвердження може надійти не одразу, лист буде надіслано, не оплачуйте повторно. Якщо ні, продовжте оплату на тій самій сторінці банку.","The payment has just been started. If you have already paid, the confirmation may not arrive at once and a letter will be sent, do not pay again. If not, continue the payment on the same page of the bank."
 Зачекайте…,Please wait…
 "Завершіть її на сторінці банку, а потім за потреби повторіть дію.","Finish it on the page of the bank, then repeat the action if needed."
+Не вдалося зарезервувати адресу зараз. Спробуйте ще раз.,The address could not be reserved now. Try again.
+Зараз вибрати адресу сервера не можна.,The address of the server cannot be chosen now.
+"Цю адресу не можна використати: літери a-z, цифри та дефіс (не на початку й не в кінці), від 5 до 52 символів.","This address cannot be used: letters a-z, digits and hyphens (not at the start or the end), 5 to 52 characters."
+Ця адреса недоступна. Оберіть іншу.,This address is not available. Choose another one.
+"Адреса пошти вашого облікового запису містить символи, які сервер не приймає (дозволені літери, цифри та . _ % + - до знака @). Зареєструйтеся з іншою адресою.","The e-mail address of your account contains characters the server does not accept (letters, digits and . _ % + - before the @ are allowed). Register with another address."
+"Назва організації: від 2 до 100 символів, літери, цифри, пробіл та . , - ' "" & ( ) / №.","Name of the organisation: 2 to 100 characters, letters, digits, a space and . , - ' "" & ( ) / №."
+Ви вже зарезервували максимальну кількість адрес. Завершіть замовлення або зачекайте.,You already hold the most addresses allowed. Finish an order or wait.
+Час резервування та ліміт адрес на акаунт мають бути не менше 1.,The reservation time and the limit of addresses per account must be at least 1.
