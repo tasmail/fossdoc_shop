@@ -21,6 +21,9 @@ PAYMENT_NOTIFICATION = f"{SUBJECT_MARK} отримано"
 MAIL_MARK = "fossdoc_shop"
 LICENCE_MARK = "fossdoc-licence"  # in the letter of a payment since it carries the licence
 TOPUP_MARK = "fossdoc-topup"  # in the letter of a calculation since it knows a quote of extra seats
+NAMELOST_MARK = (
+	"fossdoc-namelost"  # in the letter of a payment since it asks for another name when the name was lost
+)
 HOSTING_MARK = "fossdoc-hosting"  # in the letter of a payment since it knows the order of a rented server
 HRYVNIA_MARK = "fossdoc-i18n"  # in the letters since they are translated (they replace the earlier ones once)
 
@@ -132,7 +135,7 @@ def ensure_payment_mail(overwrite: bool = False):
 		else None
 	)
 	legacy = message is not None and any(
-		mark not in message for mark in (LICENCE_MARK, HRYVNIA_MARK, HOSTING_MARK)
+		mark not in message for mark in (LICENCE_MARK, HRYVNIA_MARK, HOSTING_MARK, NAMELOST_MARK)
 	)
 	overwrite = overwrite or legacy
 	ensure_letter_head(overwrite)
@@ -165,7 +168,29 @@ def ensure_payment_mail(overwrite: bool = False):
 		doc.insert(ignore_permissions=True)
 
 
+def ensure_server_ready_mail(overwrite: bool = False):
+	"""The letter that says the server of a rental is ready (sent once by hosting/ready_mail.py, after the owner or the
+	host reports `done`). The event is Custom and it has no recipient: the shop sends it to the e-mail that the order
+	froze, never to a payment's address. The managers edit the text in the desk; a migration keeps their copy."""
+	from fossdoc_shop.hosting.ready_mail import NOTIFICATION
+
+	values = {
+		"subject": '{{ _("Ваш сервер FossDoc готовий") }}',
+		"document_type": "Sales Order",
+		"event": "Custom",
+		"channel": "Email",
+		"enabled": 1,
+		"message_type": "HTML",
+		"message": read("server_ready_mail.html"),
+		"attach_print": 0,
+	}
+	doc = _save("Notification", NOTIFICATION, values, overwrite)
+	if doc:
+		doc.insert(ignore_permissions=True)
+
+
 def refresh_templates():
 	"""Replace the letter, the offer and the letter head with the texts of the app (`bench execute`)."""
 	ensure_calculation_mail(overwrite=True)
 	ensure_payment_mail(overwrite=True)
+	ensure_server_ready_mail(overwrite=True)

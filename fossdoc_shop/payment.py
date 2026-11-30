@@ -35,6 +35,8 @@ def payment_order(doc) -> dict | None:
 		"address": _lines(order.get("address_display")),
 		# an order of a rented server: the letter tells that the server is being prepared (no licence goes to the customer)
 		"hosting_address": f"https://{validate.derived_domain(subdomain)}" if subdomain else None,
+		# the name was taken by someone else before the payment arrived: the letter asks for another one
+		"hosting_name_lost": bool(subdomain) and order.get("hosting_state") == "name_lost",
 		"items": [
 			{
 				"name": row.get("item_name") or row.get("item_code"),

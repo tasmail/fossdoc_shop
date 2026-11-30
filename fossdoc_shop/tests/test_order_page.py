@@ -125,7 +125,9 @@ class TestTemplate(unittest.TestCase):
 
 
 class TestStockTemplate(unittest.TestCase):
-	def test_the_copy_differs_from_the_stock_page_only_in_the_header_and_the_pay_block(self):
+	def test_the_copy_differs_from_the_stock_page_only_in_the_header_the_pay_block_and_the_hosting_blocks(
+		self,
+	):
 		import importlib.util
 
 		spec = importlib.util.find_spec("webshop")
@@ -138,6 +140,7 @@ class TestStockTemplate(unittest.TestCase):
 			r"\{% if enabled_checkout and (?:pay_amount|\(doc\.doctype).*?\{% endif %\}", re.DOTALL
 		)
 		copy = TEMPLATE.read_text().split("-#}\n", 1)[1]
+		copy = re.sub(r"[ \t]*\{# hosting-begin.*?\{# hosting-end #\}\n\n?", "", copy, flags=re.DOTALL)
 		self.assertEqual(pay.sub("PAY", copy, count=1), pay.sub("PAY", stock_file.read_text(), count=1))
 
 

@@ -102,6 +102,27 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
   prepared, gives no licence text and carries no licence file (it goes to the server); a letter made before this change is
   replaced once by the migration.
 
+- M4, the hand-over of a paid server (`hosting/handover.py`, `state.py`, `package.py`, `transport.py`, `ready_mail.py`, `desk.py`,
+  `status.py`):
+  - `PaymentRequest.set_as_paid` calls the hook last (after the licence and the letter, with the payment moment in UTC). The hook moves the
+    order `'' -> paid` once (a second payment only adds a comment), takes the name (`reserved -> ordered`; a name taken by another account
+    or order is `name_lost`) and enqueues `handover` after the commit. It never runs a transport and never commits.
+  - `handover` and the retry job (every 5 minutes) start with one compare-and-set (`paid -> handing_over` with a lease; a lease that ran
+    out is taken with the attempt number one higher). `done` is terminal; every other result holds only for the current attempt, so a
+    late `failed` never overwrites `done`. All writes of `hosting_state` and the other control fields are database updates, and a saved
+    stale document gets the stored values of the control fields back.
+  - The package: the licence file under `l-<name>-<12 hex of sha256>.xml`, `<name>.fossdoc.com.json` with the organisation and the frozen
+    administrator e-mail, the values of the host's workflow (names and words only). The Manual transport (default) leaves the start to the
+    owner: the desk page "Hosting hand-over" (System Manager only) lists the orders by state, shows the package, the commands and the
+    file-mode note, and has the marks started, done, refused, failed. The name becomes a tombstone when the package is made ready; the
+    owner's mark "refused" blocks it. `Hosting Settings.transport = automatic` has no implementation yet: the order is handled as Manual and
+    flagged.
+  - The ready e-mail (`Notification` "Сервер FossDoc готовий", editable in the desk) goes once after `done` to the frozen e-mail, in the
+    language of the order; `hosting_ready_state` is `none -> sending -> sent | failed`, a stuck `sending` becomes `failed`, the owner sends
+    a failed one again.
+  - The order page shows the address, the state in the customer's words and the end of the licence; a lost or refused name gets a form
+    (`hosting.api.choose_name`).
+
 The rules and the races are tested without a site (`tests/test_hosting_validate.py`, `tests/test_hosting_reservation.py`); the
 DocTypes, the lock, the methods and the cart are tested in the bench (`tests/test_hosting_site.py`, `tests/test_hosting_cart.py`,
 which makes the company and the item groups with ERPNext's own `before_tests` on a bare site).

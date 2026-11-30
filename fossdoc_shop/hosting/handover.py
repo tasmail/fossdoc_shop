@@ -1,0 +1,391 @@
+"""The hand-over of a paid server (plan 4.2 and 4.4): the hook after a payment, the guarded claim, the transport, the
+owner's marks, the choice of another name and the retry job.
+
+The rules, in the order the code applies them:
+
+- `on_paid` runs inside the payment callback. It moves the order `'' -> paid` once, takes the name (`reserved ->
+  ordered`) or finds it lost (`name_lost`), and enqueues `handover` after the commit. It never runs a transport and a
+  failure of it never undoes the payment. It calls no function that commits (`reservation.reserve` does).
+- `handover` and the retry job start with the same compare-and-set (`state.claim`): only the caller that changed the
+  row goes on, so the hook and the job never both prepare and launch.
+- `done` is terminal: `apply_result` moves an order to `done` from any state that is not `done` and moves it to nothing
+  from `done`; every other result holds only for the attempt it names, so a late `failed` cannot overwrite `done` and
+  a result of an old attempt changes nothing.
+- the name becomes a tombstone when its package is first made ready for the owner (the Manual transport's `prepare`);
+  `blocked` is set only by the owner's mark `refused`.
+"""
+
+import frappe
+from frappe import _
+
+from fossdoc_shop.hosting import cart, package, ready_mail, reservation, state, store, transport, validate
+
+JOB_TIMEOUT = 300
+# the results that a transport or the owner reports
+STARTED, DONE, FAILED, UNKNOWN, REFUSED = "started", "done", "failed", "unknown", "refused"
+RESULTS = (STARTED, DONE, FAILED, UNKNOWN, REFUSED)
+# where each result may come from (the state of the order); `done` is never a source
+LIVE = ("handing_over", "handed_over", "started", "unknown")
+FROM_STATES = {
+	STARTED: ("handing_over", "handed_over", "unknown"),
+	DONE: ("paid", "handing_over", "handed_over", "started", "unknown", "failed"),
+	FAILED: LIVE,
+	UNKNOWN: LIVE,
+	REFUSED: (*LIVE, "failed"),
+}
+MAX_REASON = 140
+
+
+def log(title: str, order: str, error: BaseException | None = None) -> None:
+	"""An Error Log entry that names the order and the kind of error and nothing else: an exception text could carry
+	a value of the package, so it is not copied."""
+	frappe.log_error(
+		title=title,
+		message=f"{order}: {type(error).__name__}" if error else order,
+		reference_doctype="Sales Order",
+		reference_name=order,
+	)
+
+
+# --- the hook after the payment -----------------------------------------------------------------------------------
+
+
+def on_paid(request, paid_at=None) -> None:
+	"""After the payment of a Sales Order of a rented server (`hosted`: a server address AND the rental line)."""
+	if request.get("reference_doctype") != "Sales Order" or not request.get("reference_name"):
+		return
+	order = request.reference_name
+	try:
+		if not cart.is_hosted_order(order):
+			return
+		_on_paid(order, request.get("name"), paid_at or state.utcnow())
+	except Exception as error:  # noqa: BLE001 - whatever goes wrong here, the payment stays booked
+		log("The hand-over of the paid server was not started", order, error)
+
+
+def _on_paid(order: str, payment: str | None, paid_at) -> None:
+	# the guard of the double payment: the first call moves '' -> paid, a second one changes nothing
+	if not state.move(order, "paid", ("",), values={cart.PAID_AT: paid_at, cart.ATTEMPT: 0}):
+		state.comment(order, f"Second payment booked ({payment or 'a Payment Request'}).")
+		return
+	try:
+		ours = take_name(order)
+	except Exception as error:  # noqa: BLE001 - the state of the name is not known: flagged for the owner, not retried
+		log("The name of the paid server could not be taken", order, error)
+		state.move(order, "failed", ("paid",), values={cart.NOTE: "name_error"})
+		return
+	if ours:
+		enqueue_handover(order)
+		return
+	state.move(order, "name_lost", ("paid",))
+	state.comment(order, "The name is no longer ours: the customer is asked for another one.")
+
+
+def take_name(order: str) -> bool:
+	"""`reserved -> ordered` for this order, in one locked read and update (no commit: the hook runs inside the
+	payment). True when the name is the order's: the row is still reserved for the order's account (the lazy rule: an
+	expired row stays valid for its own account until another account takes it over) or is already ordered by this order.
+	An order of another type, or a name another order holds, is `name_lost`."""
+	values = frappe.db.get_value(
+		"Sales Order", order, [cart.SUBDOMAIN, "contact_email", "customer"], as_dict=True
+	)
+	if not values or not values[cart.SUBDOMAIN]:
+		return False
+	rows = frappe.db.sql(
+		"SELECT status, account, first_order FROM `tabHosted Domain` WHERE name = %s FOR UPDATE",
+		(values[cart.SUBDOMAIN],),
+		as_dict=True,
+	)
+	if not rows:
+		return False
+	row = rows[0]
+	if row.status in (reservation.ORDERED, reservation.TOMBSTONE):
+		return row.first_order == order
+	if row.status != reservation.RESERVED or row.first_order not in (None, "", order):
+		return False
+	if values.contact_email and row.account != values.contact_email:
+		return False
+	frappe.db.set_value(
+		store.DOCTYPE,
+		values[cart.SUBDOMAIN],
+		{"status": reservation.ORDERED, "first_order": order, "customer": values.customer},
+		update_modified=True,
+	)
+	return True
+
+
+def enqueue_handover(order: str) -> None:
+	"""After the commit of the request, in a job: the transport never runs inside a payment callback."""
+	frappe.enqueue(
+		"fossdoc_shop.hosting.handover.handover",
+		queue="short",
+		timeout=JOB_TIMEOUT,
+		order=order,
+		job_id=f"hosting_handover::{frappe.local.site}::{order}",
+		deduplicate=True,
+		enqueue_after_commit=True,
+	)
+
+
+# --- the hand-over ------------------------------------------------------------------------------------------------
+
+
+def handover(order: str) -> str:
+	"""Claim the order, build the package and hand it over with the transport of the setting. Returns what happened
+	(for the tests): skipped | released | failed | refused | unknown | handed_over | started."""
+	attempt = state.claim(order)
+	if attempt is None:
+		return "skipped"
+	config = store.settings()
+	try:
+		return _handover(order, attempt, config)
+	except Exception as error:  # noqa: BLE001
+		frappe.db.rollback()
+		log("The hand-over of the server failed", order, error)
+		result = release(order, attempt, "error", config)
+		frappe.db.commit()
+		return result
+
+
+def _handover(order: str, attempt: int, config: dict) -> str:
+	try:
+		made = package.build(order, config["host"])
+	except package.PackageError as error:
+		frappe.db.rollback()
+		result = release(order, attempt, error.code, config)
+		frappe.db.commit()
+		return result
+	frappe.db.commit()  # the licence that the build may have made
+	chosen, fallback = transport.get_transport(config["transport"])
+	note = "transport_fallback" if fallback else ""
+	prepared = chosen.prepare(made)
+	if prepared.kind == transport.FAILED:
+		result = release(order, attempt, prepared.code or "prepare", config)
+		frappe.db.commit()
+		return result
+	if prepared.kind == transport.REFUSED:
+		return finish(order, attempt, REFUSED, prepared.code)
+	if prepared.kind == transport.UNKNOWN:
+		return finish(order, attempt, UNKNOWN, prepared.code)
+	tombstone(order, made.subdomain)
+	if not state.move(
+		order, "handed_over", ("handing_over",), attempt=attempt, values={cart.NOTE: note or None}
+	):
+		frappe.db.rollback()
+		return "skipped"
+	frappe.db.commit()
+	if not chosen.launches:
+		return "handed_over"
+	try:
+		launched = chosen.launch(made)
+	except Exception as error:  # noqa: BLE001 - what a launch did before it failed is not known: never sent again
+		log("The launch of the server is not known", order, error)
+		launched = transport.Result(transport.UNKNOWN, "launch_error")
+	if launched.kind == transport.OK:
+		return finish(order, attempt, STARTED, launched.code)
+	if launched.kind == transport.FAILED:
+		result = release(order, attempt, launched.code or "launch", config, ("handed_over",))
+		frappe.db.commit()
+		return result
+	if launched.kind == transport.REFUSED:
+		return finish(order, attempt, REFUSED, launched.code)
+	# the outcome is not known: no automatic resend; the order stays `handed_over` and the owner is told
+	state.move(order, "handed_over", ("handed_over",), attempt=attempt, values={cart.NOTE: "launch_unknown"})
+	frappe.db.commit()
+	return "unknown"
+
+
+def finish(order: str, attempt: int, result: str, code: str = "") -> str:
+	apply_result(order, result, attempt, reason=code or None)
+	frappe.db.commit()
+	return result
+
+
+def release(
+	order: str, attempt: int, code: str, config: dict, from_states: tuple[str, ...] = ("handing_over",)
+) -> str:
+	"""A clear failure: the lease is released with attempt + 1 and the order is tried again by the job; after the
+	number of attempts of the settings it waits for the owner as `failed`."""
+	next_attempt = attempt + 1
+	if next_attempt >= config["max_attempts"]:
+		moved = state.move(
+			order,
+			"failed",
+			from_states,
+			attempt=attempt,
+			values={cart.ATTEMPT: next_attempt, cart.NOTE: code},
+		)
+		return "failed" if moved else "skipped"
+	moved = state.move(
+		order,
+		"paid",
+		from_states,
+		attempt=attempt,
+		values={cart.ATTEMPT: next_attempt, cart.NOTE: code},
+	)
+	return "released" if moved else "skipped"
+
+
+def tombstone(order: str, subdomain: str) -> None:
+	"""The package of the name is ready for the owner: the name is never offered again (a re-deploy of a removed
+	name reuses its old data). Only the row that this order ordered."""
+	frappe.db.sql(
+		"UPDATE `tabHosted Domain` SET status = %s WHERE name = %s AND status = %s AND first_order = %s",
+		(reservation.TOMBSTONE, subdomain, reservation.ORDERED, order),
+	)
+
+
+# --- the results --------------------------------------------------------------------------------------------------
+
+
+def apply_result(
+	order: str, result: str, attempt: int | None = None, *, by_owner: bool = False, reason: str | None = None
+) -> bool:
+	"""Apply a result of a transport or the owner's mark. True when the order changed.
+
+	`done` applies from any live state and never from itself; the other results apply only to the attempt that is
+	current (`attempt`), so a late `failed` (or the report of an attempt that the lease took away) changes nothing,
+	and nothing moves a `done` order. `refused` blocks the name only when the owner marks it. Not committed here."""
+	if result not in RESULTS:
+		raise ValueError(result)
+	reason = (reason or "").strip()[:MAX_REASON] or None
+	values = {cart.NOTE: reason}
+	if result == DONE:
+		moved = state.move(order, DONE, FROM_STATES[DONE], values=values)  # any attempt: the server exists
+	else:
+		moved = state.move(order, result, FROM_STATES[result], attempt=attempt, values=values)
+		if moved and result == REFUSED and by_owner:
+			frappe.db.sql(
+				"UPDATE `tabHosted Domain` SET status = %s WHERE name = %s AND first_order = %s",
+				(reservation.BLOCKED, frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN), order),
+			)
+	if moved and result == DONE:
+		subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
+		tombstone(order, subdomain)
+		ready_mail.enqueue_ready(order)
+	if moved:
+		state.comment(order, f"Hosting: {result}" + (f" ({reason})" if by_owner and reason else ""))
+	return moved
+
+
+def mark(order: str, result: str, reason: str | None = None, attempt: int | None = None) -> bool:
+	"""The owner's mark on the hand-over page (System Manager only; checked by the page's methods)."""
+	if result == DONE:
+		return apply_result(order, DONE, by_owner=True, reason=reason)
+	if attempt is None:
+		attempt = int(frappe.db.get_value("Sales Order", order, cart.ATTEMPT) or 0)
+	return apply_result(order, result, attempt, by_owner=True, reason=reason)
+
+
+def requeue(order: str) -> bool:
+	"""The owner sends a `failed` or `unknown` order through the hand-over again."""
+	# the attempts start again: the first clean error after the owner's request must not end in `failed` at once
+	moved = state.move(order, "paid", ("failed", "unknown"), values={cart.NOTE: None, cart.ATTEMPT: 0})
+	if moved:
+		state.comment(order, "Hosting: hand-over requested again by the owner")
+		enqueue_handover(order)
+	return moved
+
+
+def set_instance(order: str, value: str) -> bool:
+	"""The owner marks a server that is done as suspended or removed ('' puts it back to active)."""
+	if value not in ("", *cart.INSTANCES):
+		raise ValueError(value)
+	frappe.db.sql(
+		"UPDATE `tabSales Order` SET hosting_instance = %s WHERE name = %s AND hosting_state = 'done'",
+		(value or None, order),
+	)
+	moved = state.changed() == 1
+	if moved:
+		state.comment(order, f"Hosting: the server is marked {value or 'active'}")
+	return moved
+
+
+# --- the name after the payment -----------------------------------------------------------------------------------
+
+
+def choose_name(order: str, subdomain: str) -> str:
+	"""The customer picks another name after the payment (the first one was lost, or the host refused it). Called at
+	the top level of a request (it commits, as `reservation.reserve` does). Returns `ok` or `taken`; raises on a name
+	that breaks the rules or an order that is not waiting for a name."""
+	if validate.subdomain_rule(subdomain) is not None:
+		frappe.throw(
+			_(
+				"Цю адресу не можна використати: літери a-z, цифри та дефіс (не на початку й не в кінці), від 5 до 52 символів."
+			),
+			frappe.ValidationError,
+		)
+	with order_lock(order) as got:
+		if not got:
+			frappe.throw(_("Зачекайте і спробуйте ще раз."), frappe.ValidationError)
+		frappe.db.commit()  # renews the snapshot: the reads below see what the other press committed
+		row = frappe.db.get_value(
+			"Sales Order",
+			order,
+			[cart.STATE, cart.ORG_NAME, cart.ADMIN_EMAIL, "contact_email", "customer"],
+			as_dict=True,
+		)
+		if not row or row[cart.STATE] not in ("name_lost", "refused"):
+			frappe.throw(_("Для цього замовлення нову адресу обирати не потрібно."), frappe.ValidationError)
+		account = row.contact_email or ""
+		outcome = reservation.claim_for_order(
+			store.FrappeStore(),
+			account=account,
+			subdomain=subdomain,
+			order=order,
+			customer=row.customer,
+			org_name=row[cart.ORG_NAME] or "",
+			admin_email=row[cart.ADMIN_EMAIL] or "",
+			now=state.now(),
+		)
+		if outcome.kind != reservation.DONE:
+			return "taken"
+		moved = state.move(
+			order,
+			"paid",
+			("name_lost", "refused"),
+			values={cart.SUBDOMAIN: subdomain, cart.ATTEMPT: 0, cart.NOTE: None},
+		)
+		if moved:
+			state.comment(order, "The customer chose another name.")
+		frappe.db.commit()
+	if moved:
+		enqueue_handover(order)
+	return "ok"
+
+
+from contextlib import contextmanager
+
+
+@contextmanager
+def order_lock(order: str, seconds: int = 10):
+	"""A lock of the connection on the order (GET_LOCK), as `payment_state.document_lock`: two presses of the button
+	are served one after the other."""
+	import hashlib
+
+	key = "fds_name:" + hashlib.sha1(f"{frappe.local.site}:{order}".encode()).hexdigest()
+	got = frappe.db.sql("SELECT GET_LOCK(%s, %s)", (key, seconds))[0][0] == 1
+	try:
+		yield got
+	finally:
+		if got:
+			frappe.db.sql("SELECT RELEASE_LOCK(%s)", (key,))
+
+
+# --- the retry job ------------------------------------------------------------------------------------------------
+
+
+def retry() -> dict:
+	"""Every 5 minutes: the paid orders and the `handing_over` orders whose lease ran out go through `handover` again
+	(the claim decides who runs), a ready mail that was stuck in `sending` is called failed, and a finished order whose
+	ready mail was never started is started."""
+	at = state.now()
+	orders = frappe.db.sql(
+		"SELECT name FROM `tabSales Order` WHERE IFNULL(hosting_state, '') = 'paid'"
+		" OR (hosting_state = 'handing_over' AND hosting_lease_until < %s)",
+		(at,),
+		pluck=True,
+	)
+	for order in orders:
+		enqueue_handover(order)
+	return {"handover": len(orders), **ready_mail.retry(at)}

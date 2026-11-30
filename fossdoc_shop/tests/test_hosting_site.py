@@ -168,12 +168,13 @@ class TestApi(HostingCase):
 			patcher.start()
 			self.addCleanup(patcher.stop)
 
-	def test_only_enabled_is_open_to_a_guest_and_only_the_two_methods_are_whitelisted(self):
+	def test_only_enabled_is_open_to_a_guest_and_only_the_three_methods_are_whitelisted(self):
 		self.assertIn(api.enabled, frappe.guest_methods)
 		self.assertNotIn(api.save_cart_fields, frappe.guest_methods)
 		self.assertIn(api.save_cart_fields, frappe.whitelisted)
 		public = [n for n in dir(api) if callable(getattr(api, n)) and getattr(api, n) in frappe.whitelisted]
-		self.assertEqual(sorted(public), ["enabled", "save_cart_fields"])
+		self.assertEqual(sorted(public), ["choose_name", "enabled", "save_cart_fields"])
+		self.assertNotIn(api.choose_name, frappe.guest_methods)
 
 	def test_enabled_follows_the_switch_and_is_off_by_default(self):
 		frappe.set_user("Guest")

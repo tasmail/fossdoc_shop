@@ -13,6 +13,7 @@ order or an order with other items is never touched. It only READS: the reservat
 import frappe
 from frappe import _
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+from frappe.utils import now_datetime
 
 from fossdoc_shop.hosting import store, validate
 
@@ -25,7 +26,31 @@ ADMIN_EMAIL = "hosting_admin_email"
 STATE = "hosting_state"
 # every hosting field of an order: all of them are frozen once a Payment Request exists
 FIELDS = (SUBDOMAIN, ORG_NAME, ADMIN_EMAIL, STATE)
-STATES = ("paid", "handing_over", "handed_over", "started", "done", "name_lost", "refused", "failed")
+STATES = (
+	"paid",
+	"handing_over",
+	"handed_over",
+	"started",
+	"done",
+	"name_lost",
+	"refused",
+	"failed",
+	"unknown",
+)
+
+# The fields that only the app moves (always with a database update, never with a save of the document) and that
+# only the Sales Order has. A stale copy of the document that is saved later must not write an old value back
+# (a lease, an attempt number, a mail that was sent), so `freeze` puts the stored value back into the document.
+INSTANCE = "hosting_instance"  # "", suspended or removed: the owner's marks about a server that is done
+ATTEMPT = "hosting_attempt"
+LEASE = "hosting_lease_until"
+PAID_AT = "hosting_paid_at"  # the moment of the payment, UTC (the rental licence counts its term from it)
+NOTE = "hosting_note"  # the last reason of a failure or of the owner's mark: a code or a short text, no addresses
+READY_STATE = "hosting_ready_state"
+READY_UNTIL = "hosting_ready_until"
+INSTANCES = ("suspended", "removed")
+READY_STATES = ("none", "sending", "sent", "failed")
+CONTROL_FIELDS = (INSTANCE, ATTEMPT, LEASE, PAID_AT, NOTE, READY_STATE, READY_UNTIL)
 
 
 def ensure_fields():
@@ -77,7 +102,79 @@ def ensure_fields():
 			"read_only": 1,
 		},
 	]
-	create_custom_fields({"Quotation": fields, "Sales Order": fields})
+	control = [
+		{
+			"fieldname": "hosting_control_section",
+			"fieldtype": "Section Break",
+			"label": "Server hand-over",
+			"insert_after": STATE,
+			"collapsible": 1,
+		},
+		{
+			"fieldname": INSTANCE,
+			"fieldtype": "Select",
+			"options": "\n" + "\n".join(INSTANCES),
+			"label": "Server marked as",
+			"insert_after": "hosting_control_section",
+			"read_only": 1,
+			"description": "Set by the owner on the hand-over page for a server that is done.",
+		},
+		{
+			"fieldname": ATTEMPT,
+			"fieldtype": "Int",
+			"label": "Hand-over attempt",
+			"insert_after": INSTANCE,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": LEASE,
+			"fieldtype": "Datetime",
+			"label": "Hand-over lease until",
+			"insert_after": ATTEMPT,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": PAID_AT,
+			"fieldtype": "Datetime",
+			"label": "Paid at (UTC)",
+			"insert_after": LEASE,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": "hosting_control_column",
+			"fieldtype": "Column Break",
+			"insert_after": PAID_AT,
+		},
+		{
+			"fieldname": NOTE,
+			"fieldtype": "Small Text",
+			"label": "Hand-over note",
+			"insert_after": "hosting_control_column",
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": READY_STATE,
+			"fieldtype": "Select",
+			"options": "\n" + "\n".join(READY_STATES),
+			"label": "Ready e-mail",
+			"insert_after": NOTE,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": READY_UNTIL,
+			"fieldtype": "Datetime",
+			"label": "Ready e-mail lease until",
+			"insert_after": READY_STATE,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+	]
+	create_custom_fields({"Quotation": fields, "Sales Order": [*fields, *control]})
 
 
 def is_rental_order(doc) -> bool:
@@ -100,8 +197,12 @@ def hosted(doc) -> bool:
 
 
 def clear_stale_fields(doc):
-	"""A new order without the rental line holds no hosting values (they may come from a cart that had the rental)."""
-	for field in FIELDS:
+	"""A new order without the rental line holds no hosting values (they may come from a cart that had the rental).
+	The name that the cart held for the account ends with them (only a reservation of the account that is not ordered:
+	`store.release` changes nothing else, and it commits nothing, so it is safe inside the event)."""
+	if doc.get(SUBDOMAIN) and order_account(doc):
+		store.release(doc.get(SUBDOMAIN), order_account(doc), now_datetime())
+	for field in (*FIELDS, *CONTROL_FIELDS):
 		if doc.get(field):
 			doc.set(field, None)
 
@@ -173,6 +274,7 @@ def freeze(doc):
 	update, which is not a save of the document.)"""
 	if doc.is_new() or not doc.get("name"):
 		return
+	keep_control_fields(doc)
 	stored = stored_values(doc.name)
 	if not stored or all((doc.get(f) or "") == (stored[f] or "") for f in FIELDS):
 		return
@@ -181,6 +283,17 @@ def freeze(doc):
 			_("Після створення запиту на оплату адресу сервера та назву організації змінити не можна."),
 			frappe.ValidationError,
 		)
+
+
+def keep_control_fields(doc):
+	"""The fields that the app moves by itself keep the stored value: the document in hand may be older than the
+	last database update, and writing it back would undo a hand-over step (or send a mail twice)."""
+	if not frappe.get_meta(doc.doctype).has_field(INSTANCE):
+		return
+	stored = frappe.db.get_value("Sales Order", doc.name, list(CONTROL_FIELDS), as_dict=True)
+	if stored:
+		for field in CONTROL_FIELDS:
+			doc.set(field, stored[field])
 
 
 def order_account(doc) -> str:

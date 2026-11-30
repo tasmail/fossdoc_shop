@@ -7,7 +7,7 @@
  "hide_toolbar": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-28 00:00:00",
+ "modified": "2026-11-30 12:00:00",
  "modified_by": "Administrator",
  "module": "FossDoc Shop",
  "name": "Hosting Settings",
@@ -50,13 +50,45 @@
    "label": "Rental term, months",
    "fieldtype": "Int",
    "default": "2",
-   "description": "How many months the licence of a paid server rental is valid, counted from the moment of payment. At least 1."
+   "description": "How many months the licence of a paid server rental is valid, counted from the moment of payment. From 1 to 36; empty means 2."
+  },
+  {
+   "fieldname": "transport",
+   "label": "Hand-over",
+   "fieldtype": "Select",
+   "options": "manual\nautomatic",
+   "default": "manual",
+   "description": "How a paid server is handed to the hosting. Manual: the owner copies the files and starts the server on the Hosting hand-over page. Automatic is not available yet: until it is, the manual way is used."
+  },
+  {
+   "fieldname": "host",
+   "label": "Host name",
+   "fieldtype": "Data",
+   "description": "The name of the host that the owner starts the servers on; it is shown on the Hosting hand-over page."
+  },
+  {
+   "fieldname": "handover_attempts",
+   "label": "Hand-over attempts",
+   "fieldtype": "Int",
+   "default": "5",
+   "description": "How many times a hand-over that failed clearly is tried again before it waits for the owner. At least 1."
+  },
+  {
+   "fieldname": "attention_hours",
+   "label": "Attention after, hours",
+   "fieldtype": "Int",
+   "default": "24",
+   "description": "A paid server that is not ready after this many hours is highlighted on the Hosting hand-over page. At least 1."
   }
  ],
  "field_order": [
   "enabled",
   "reservation_minutes",
   "max_reservations_per_account",
-  "rental_months"
+  "rental_months",
+  "transport",
+  "host",
+  "handover_attempts",
+  "attention_hours"
  ]
 }
