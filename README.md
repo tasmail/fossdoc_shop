@@ -130,6 +130,13 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
     name and marks it (`Hosted Domain.dns_check = unknown`): the desk flags the order for the owner.
   - The licence generator adds `<Localization>uk-UA</Localization>` to `Info` before it signs, if it is missing (the host cannot fix the
     language after the tenant is created).
+  - M5a, the automatic transport (`hosting/automatic.py`, `github.py`; off by default: `Hosting Settings.automatic_transport`): the paid
+    order (domain, the licence made at payment, the buyer's e-mail) is encrypted with age (`pyrage`) to the public key of the host and
+    sent as the one input `order` of the workflow `deploy-tenant`; nothing is copied by hand. A job (every minute) follows the run: a good
+    end is the order `done` (the host mails the buyer) and the run is deleted (five tries in 24 hours); a bad end or no end in 30 minutes
+    marks the order for the owner, keeps the run, sends one note to `failure_mail` (no secret, the buyer's address masked) and the Desk
+    page gets the button "Повторити". The token is the password field `hosting_token` (read with `get_password`, never logged). Without
+    the token and a good key the manual way is used and the owner is told.
   - The order page shows the address, the state in the customer's words and the end of the licence; a lost or refused name gets a form
     (`hosting.api.choose_name`).
 

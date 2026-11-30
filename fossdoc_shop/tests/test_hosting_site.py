@@ -38,7 +38,6 @@ class HostingCase(FrappeTestCase):
 		patcher = patch.object(namecheck, "lookup", resolve)
 		patcher.start()
 		self.addCleanup(patcher.stop)
-		self.addCleanup(frappe.db.set_single_value, SETTINGS, "reserved_names", "forum\nsite-qa")
 		for email in (A, B):
 			make_user(email)
 		frappe.db.delete("Hosted Domain", {"account": ["in", [A, B]]})
@@ -51,6 +50,9 @@ class HostingCase(FrappeTestCase):
 		frappe.db.set_single_value(SETTINGS, "enabled", 0)
 		frappe.db.set_single_value(SETTINGS, "max_reservations_per_account", 2)
 		frappe.db.commit()  # the reservation commits by itself, so the settings are put back for good
+		from fossdoc_shop.tests.hosting_case import forget_defaulted_settings
+
+		forget_defaulted_settings()
 
 	def turn_on(self):
 		frappe.db.set_single_value(SETTINGS, "enabled", 1)

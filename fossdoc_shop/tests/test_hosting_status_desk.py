@@ -493,7 +493,7 @@ class TestFreeze(HostedCase):
 
 		cart.clear_stale_fields(doc)
 
-		self.assertEqual([doc.get(f) for f in (*cart.FIELDS, *cart.CONTROL_FIELDS)], [None] * 9)
+		self.assertEqual([doc.get(f) for f in (*cart.FIELDS, *cart.CONTROL_FIELDS)], [None] * 17)
 		self.assertLessEqual(frappe.db.get_value("Hosted Domain", "tsth-cart", "expires_at"), state.now())
 
 	def test_the_payment_request_hook_calls_the_hand_over_before_the_letter_with_the_time_of_the_payment(

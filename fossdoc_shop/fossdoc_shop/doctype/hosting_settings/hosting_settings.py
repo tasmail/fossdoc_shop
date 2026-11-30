@@ -1,8 +1,10 @@
+import re
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from fossdoc_shop.hosting import namecheck
+from fossdoc_shop.hosting import automatic, github, namecheck
 from fossdoc_shop.hosting.store import (
 	DEFAULT_ATTENTION_HOURS,
 	DEFAULT_HANDOVER_ATTEMPTS,
@@ -24,6 +26,7 @@ class HostingSettings(Document):
 				_("Термін оренди сервера: від 1 до {0} місяців.").format(MAX_RENTAL_MONTHS),
 				frappe.ValidationError,
 			)
+		self.check_automatic_values()
 		bad = namecheck.invalid_names(self.reserved_names)
 		if bad:
 			frappe.throw(
@@ -39,4 +42,24 @@ class HostingSettings(Document):
 			if self.get(name) < 1:
 				frappe.throw(
 					_("Кількість спроб і години очікування мають бути не менше 1."), frappe.ValidationError
+				)
+
+	def check_automatic_values(self):
+		"""The values of the automatic transport are checked when they are saved, so a typo is found here and not at the
+		first paid order."""
+		# a field that was never set (None) keeps its default: only a value that is there is trimmed and checked
+		for name, valid in (
+			("host_repository", github.valid_repository),
+			("host_workflow", github.valid_workflow),
+			("order_public_key", automatic.valid_public_key),
+			("failure_mail", lambda value: bool(re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", value))),
+		):
+			if self.get(name) is None:
+				continue
+			value = self.get(name).strip()
+			self.set(name, value)
+			if value and not valid(value):
+				frappe.throw(
+					_("Неправильне значення поля «{0}».").format(_(self.meta.get_label(name))),
+					frappe.ValidationError,
 				)

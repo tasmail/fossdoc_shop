@@ -166,7 +166,9 @@ def _handover(order: str, attempt: int, config: dict) -> str:
 	if prepared.kind == transport.REFUSED:
 		return finish(order, attempt, REFUSED, prepared.code)
 	if prepared.kind == transport.UNKNOWN:
-		return finish(order, attempt, UNKNOWN, prepared.code)
+		result = finish(order, attempt, UNKNOWN, prepared.code)
+		review(chosen, order, prepared.code)  # not sent: the owner is told
+		return result
 	tombstone(order, made.subdomain)
 	if not state.move(
 		order, "handed_over", ("handing_over",), attempt=attempt, values={cart.NOTE: note or None}
@@ -186,13 +188,27 @@ def _handover(order: str, attempt: int, config: dict) -> str:
 	if launched.kind == transport.FAILED:
 		result = release(order, attempt, launched.code or "launch", config, ("handed_over",))
 		frappe.db.commit()
+		if result == "failed":
+			review(chosen, order, launched.code or "launch")  # the attempts are used up
 		return result
 	if launched.kind == transport.REFUSED:
 		return finish(order, attempt, REFUSED, launched.code)
+	if launched.not_sent:  # certainly nothing went out: the order is marked and the owner told at once
+		result = finish(order, attempt, UNKNOWN, launched.code)
+		review(chosen, order, launched.code)
+		return result
 	# the outcome is not known: no automatic resend; the order stays `handed_over` and the owner is told
 	state.move(order, "handed_over", ("handed_over",), attempt=attempt, values={cart.NOTE: "launch_unknown"})
 	frappe.db.commit()
 	return "unknown"
+
+
+def review(chosen, order: str, code: str) -> None:
+	"""The note to the owner for an order that the AUTOMATIC transport could not send (the manual way has the Desk page)."""
+	if chosen.name == "automatic":
+		from fossdoc_shop.hosting import automatic
+
+		automatic.notify_review(order, code)
 
 
 def finish(order: str, attempt: int, result: str, code: str = "") -> str:
@@ -239,7 +255,13 @@ def tombstone(order: str, subdomain: str) -> None:
 
 
 def apply_result(
-	order: str, result: str, attempt: int | None = None, *, by_owner: bool = False, reason: str | None = None
+	order: str,
+	result: str,
+	attempt: int | None = None,
+	*,
+	by_owner: bool = False,
+	reason: str | None = None,
+	fields: dict | None = None,
 ) -> bool:
 	"""Apply a result of a transport or the owner's mark. True when the order changed.
 
@@ -249,7 +271,7 @@ def apply_result(
 	if result not in RESULTS:
 		raise ValueError(result)
 	reason = (reason or "").strip()[:MAX_REASON] or None
-	values = {cart.NOTE: reason}
+	values = {cart.NOTE: reason, **(fields or {})}  # `fields` (control fields) move together with the state
 	if result == DONE:
 		moved = state.move(order, DONE, FROM_STATES[DONE], values=values)  # any attempt: the server exists
 	else:
@@ -279,7 +301,29 @@ def mark(order: str, result: str, reason: str | None = None, attempt: int | None
 def requeue(order: str) -> bool:
 	"""The owner sends a `failed` or `unknown` order through the hand-over again."""
 	# the attempts start again: the first clean error after the owner's request must not end in `failed` at once
-	moved = state.move(order, "paid", ("failed", "unknown"), values={cart.NOTE: None, cart.ATTEMPT: 0})
+	row = frappe.db.get_value(
+		"Sales Order", order, [cart.SUBDOMAIN, cart.DISPATCHES, cart.RUN_ID], as_dict=True
+	)
+	first = frappe.db.get_value(store.DOCTYPE, row[cart.SUBDOMAIN], "first_order") if row else None
+	if row and first and first != order and int(row[cart.DISPATCHES] or 0) > 0:
+		return False  # an update of a licence that was sent is never sent again: the top-up makes a new order
+	# the run of the last send is forgotten (it is kept at GitHub for the owner); the same order goes out again
+	moved = state.move(
+		order,
+		"paid",
+		("failed", "unknown"),
+		values={
+			cart.NOTE: None,
+			cart.ATTEMPT: 0,
+			cart.OLD_RUN_ID: (row[cart.RUN_ID] if row else None) or None,  # never taken for the new run
+			cart.RUN_ID: None,
+			cart.RUN_URL: None,
+			cart.RUN_STATE: None,
+			cart.RUN_AT: None,
+			cart.POLL_AT: None,
+			cart.DELETE_ATTEMPTS: 0,
+		},
+	)
 	if moved:
 		state.comment(order, "Hosting: hand-over requested again by the owner")
 		enqueue_handover(order)
