@@ -109,3 +109,49 @@ def reserve(
 			store.update(subdomain, fields if own else {**fields, "customer": None, "first_order": None})
 			return Outcome(DONE, expires_at)
 	return Outcome(TAKEN)
+
+
+def claim_for_order(
+	store: Store,
+	*,
+	account: str,
+	subdomain: str,
+	order: str,
+	customer: str | None,
+	org_name: str,
+	admin_email: str,
+	now: datetime,
+) -> Outcome:
+	"""The name that a customer picks AFTER the payment (the first one was lost or refused): the new row is `ordered` at
+	once for the paid order, with no limit of live reservations (nothing is reserved, the money is already paid).
+	A free name, an expired reservation and a reservation of the account itself are taken; a name that another
+	order holds, a tombstone and a blocked name are not. The order that already holds the name gets it again (a
+	second press). Like `reserve`, it commits in the middle: call it only at the top level of a request."""
+	fields = {
+		"status": ORDERED,
+		"first_order": order,
+		"customer": customer,
+		"account": account or None,
+		"org_name": org_name,
+		"admin_email": admin_email,
+		"expires_at": None,
+	}
+	with store.transaction(account or order):
+		for _attempt in range(2):
+			row = store.lock_row(subdomain)
+			if row is None:
+				try:
+					store.insert({"name": subdomain, **fields})
+				except Duplicate:
+					continue
+				return Outcome(DONE)
+			if row["status"] in (ORDERED, TOMBSTONE) and row.get("first_order") == order:
+				return Outcome(DONE)
+			if row["status"] != RESERVED:
+				return Outcome(TAKEN)
+			live = row["expires_at"] is not None and row["expires_at"] > now
+			if live and row["account"] != account:
+				return Outcome(TAKEN)
+			store.update(subdomain, fields)
+			return Outcome(DONE)
+	return Outcome(TAKEN)

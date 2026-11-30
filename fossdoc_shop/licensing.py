@@ -175,6 +175,9 @@ class Spec:
 			raise ValueError(f"unknown licence profile: {self.profile}")
 		if self.profile != "purchase" and self.expires is None:
 			raise ValueError(f"the {self.profile} licence has an end")
+		if self.profile == "purchase" and self.expires is not None:
+			# a purchase has no end: the date would be dropped without a word, so it is refused
+			raise ValueError("the purchase licence has no end")
 
 	def lines(self) -> list[str]:
 		"""The parameters in words, for the letter and the order."""
@@ -243,14 +246,16 @@ def spec_from_lines(lines: list[dict], owner: str, version: str, rental: Rental 
 
 
 def _rental_from_lines(lines: list[dict], owner: str, version: str, rental: Rental) -> Spec | None:
-	"""A rental order is the rental item and the neutral lines (databases, services); anything else is left to a manager."""
+	"""A rental order is the rental item and the neutral lines (databases, services); anything else goes to a manager:
+	a seat (FD-SEAT), a module (FD-MOD-*), the digital signature (FD-ECP-*: a rental licence has no users of it) and
+	any unknown item. The test is the one below: a line is either the rental item or a neutral one."""
 	users = 0
 	for line in lines:
 		code = line["item_code"]
 		if code == RENT_SEAT:
 			users += int(line.get("qty") or 0)
 		elif not code.startswith(NEUTRAL_PREFIXES):
-			return None
+			return None  # includes every FD-ECP-* line: they are not neutral
 	if users <= 0:
 		return None
 	return rental_spec(owner, users, version, rental)
@@ -384,46 +389,66 @@ def license_key() -> str:
 	return html.unescape(value).strip()
 
 
-def hosted_rental(order) -> Rental | None:
+def hosted_rental(order, paid_at: datetime | None = None) -> Rental | None:
 	"""The terms of the rental licence of the order, or None when it is not a hosted rental: the order has a server
-	address AND the hosting is switched on. An older rental order and the "off" mode are left as they always were."""
+	address AND the hosting is switched on. An older rental order and the "off" mode are left as they always were.
+	`paid_at` is the moment of the payment (UTC, no zone); the end counts from it and not from the time of the call."""
 	if not order.get("hosting_subdomain"):
 		return None
 	from fossdoc_shop.hosting import store
 
 	config = store.settings()
-	return Rental(months=config["rental_months"]) if config["enabled"] else None
+	return Rental(months=config["rental_months"], paid_at=paid_at) if config["enabled"] else None
 
 
-def order_spec(order) -> Spec | None:
+def order_spec(order, paid_at: datetime | None = None) -> Spec | None:
 	version = license_version()
 	if not version or not license_key():
 		return None
 	lines = [{"item_code": row.item_code, "qty": row.qty} for row in order.get("items") or []]
 	owner = order.get("customer_name") or order.get("customer") or ""
-	rental = hosted_rental(order)
+	rental = hosted_rental(order, paid_at)
 	if rental and any(line["item_code"] == RENT_SEAT for line in lines):
 		owner = order.get("hosting_org_name") or owner
 	return spec_from_lines(lines, owner, version, rental)
 
 
-def issued_file(order_name: str) -> str | None:
-	"""The File of the licence of the order, if one was made."""
-	return frappe.db.get_value(
-		"File",
-		{"attached_to_doctype": "Sales Order", "attached_to_name": order_name, "file_name": LICENSE_FILE},
-		"name",
+# Frappe stores a second private file of the same name on its disk under the name plus six characters of the content
+# hash (License706c56.xml) and keeps that in `file_name`: so the licences of several orders are not all "License.xml".
+LICENSE_FILE_PATTERN = r"^License([0-9a-f]{6})?\.xml$"
+
+
+def issued_file(order_name: str, for_update: bool = False) -> str | None:
+	"""The File of the licence of the order, if one was made (the first one, if there ever were two). `for_update` reads
+	the latest committed rows (a locking read), not the snapshot of the transaction: the check of `issue_for_order`
+	must see a file that another connection has just committed."""
+	rows = frappe.db.sql(
+		"SELECT name FROM `tabFile` WHERE attached_to_doctype = 'Sales Order' AND attached_to_name = %s"
+		" AND file_name REGEXP %s ORDER BY creation, name LIMIT 1" + (" FOR UPDATE" if for_update else ""),
+		(order_name, LICENSE_FILE_PATTERN),
 	)
+	return rows[0][0] if rows else None
 
 
-def issue_for_order(order_name: str) -> str | None:
+def issue_for_order(order_name: str, paid_at: datetime | None = None) -> str | None:
 	"""Make the licence of a paid order, attach it to the order (private) and write its parameters into the
-	terms of the order. Returns the name of the File, or None when the order is left to a manager."""
+	terms of the order. Returns the name of the File, or None when the order is left to a manager.
+
+	`paid_at` is the moment of the payment in UTC (the hook passes it; a later call reads the one that the order
+	kept). It is claimed first: the row of the order is locked (the second caller waits for the first one's
+	commit) and the existing file is looked for with a locking read, so two first calls at once cannot attach two
+	different files (every call signs a new document with a new ID)."""
 	existing = issued_file(order_name)
 	if existing:
 		return existing
+	frappe.db.sql("SELECT name FROM `tabSales Order` WHERE name = %s FOR UPDATE", (order_name,))
+	existing = issued_file(order_name, for_update=True)
+	if existing:
+		return existing
 	order = frappe.get_doc("Sales Order", order_name)
-	spec = order_spec(order)
+	if paid_at is None:
+		paid_at = order.get("hosting_paid_at")
+	spec = order_spec(order, paid_at)
 	if spec is None:
 		return None
 	content = generate(spec, license_key())

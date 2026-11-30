@@ -1,4 +1,4 @@
-"""The methods of the hosting reservation that the pages call. Only these two are whitelisted.
+"""The methods of the hosting reservation that the pages call. Only these are whitelisted.
 
 `enabled` is the only one open to a guest and says one boolean. `save_cart_fields` is for a logged-in customer,
 rate-limited, takes the e-mail of the administrator from the session and never from the client, keeps the validated
@@ -89,3 +89,28 @@ def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
 	)
 	frappe.db.commit()
 	return {"subdomain": subdomain, "org_name": org_name, "expires_at": str(outcome.expires_at)}
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=30, seconds=60 * 60)
+def choose_name(sales_order: str, subdomain: str, lang: str | None = None):
+	"""The customer of a paid order whose name was lost, or refused by the host, picks another one. Only a user who may
+	read the order (the rule of the portal pages) can do it, and only for an order that waits for a name."""
+	from erpnext.controllers.website_list_for_contact import has_website_permission
+
+	from fossdoc_shop.hosting import handover
+
+	if lang in LANGUAGES:
+		frappe.local.lang = lang
+	if (
+		frappe.session.user == "Guest"
+		or not isinstance(sales_order, str)
+		or not frappe.db.exists("Sales Order", sales_order)
+	):
+		raise frappe.PermissionError
+	if not has_website_permission(frappe.get_doc("Sales Order", sales_order), "read", frappe.session.user):
+		raise frappe.PermissionError
+	subdomain = subdomain if isinstance(subdomain, str) else ""
+	if handover.choose_name(sales_order, subdomain) == "taken":
+		frappe.throw(_("Ця адреса недоступна. Оберіть іншу."), frappe.ValidationError)
+	return {"subdomain": subdomain}

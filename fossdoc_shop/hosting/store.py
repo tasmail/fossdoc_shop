@@ -11,6 +11,9 @@ DOCTYPE = "Hosted Domain"
 SETTINGS = "Hosting Settings"
 LOCK_SECONDS = 10
 DEFAULT_RENTAL_MONTHS = 2  # used when the setting is empty or 0
+MAX_RENTAL_MONTHS = 36  # the upper bound of the term of one rental licence
+DEFAULT_HANDOVER_ATTEMPTS = 5
+DEFAULT_ATTENTION_HOURS = 24
 _COLUMNS = ("status", "expires_at", "account", "org_name", "admin_email", "customer", "first_order")
 
 
@@ -21,7 +24,13 @@ def settings() -> dict:
 		"enabled": bool(get(SETTINGS, "enabled")),
 		"minutes": int(get(SETTINGS, "reservation_minutes") or reservation.DEFAULT_MINUTES),
 		"limit": int(get(SETTINGS, "max_reservations_per_account") or reservation.DEFAULT_LIMIT),
-		"rental_months": max(int(get(SETTINGS, "rental_months") or DEFAULT_RENTAL_MONTHS), 1),
+		"rental_months": min(
+			max(int(get(SETTINGS, "rental_months") or DEFAULT_RENTAL_MONTHS), 1), MAX_RENTAL_MONTHS
+		),
+		"transport": (get(SETTINGS, "transport") or "manual").strip(),
+		"host": (get(SETTINGS, "host") or "").strip(),
+		"max_attempts": max(int(get(SETTINGS, "handover_attempts") or DEFAULT_HANDOVER_ATTEMPTS), 1),
+		"attention_hours": max(int(get(SETTINGS, "attention_hours") or DEFAULT_ATTENTION_HOURS), 1),
 	}
 
 

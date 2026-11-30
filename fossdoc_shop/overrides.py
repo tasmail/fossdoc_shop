@@ -179,9 +179,13 @@ class PaymentRequest(_payment_request_class()):
 		user = frappe.session.user
 		frappe.set_user("Administrator")
 		try:
+			paid_at = _utcnow()
 			result = super().set_as_paid()
-			issue_license(self)
+			issue_license(self, paid_at)
 			send_payment_letter(self)
+			start_handover(
+				self, paid_at
+			)  # last: the licence and the letter are done, the transport runs in a job
 			return result
 		finally:
 			frappe.set_user(user)
@@ -296,13 +300,27 @@ def send_payment_letter(request):
 		frappe.local.lang = previous
 
 
-def issue_license(request):
-	"""Make the licence of a paid order before its letter is written; a failure only leaves the order to a manager."""
+def _utcnow():
+	from fossdoc_shop.hosting import state
+
+	return state.utcnow()
+
+
+def issue_license(request, paid_at=None):
+	"""Make the licence of a paid order before its letter is written; a failure only leaves the order to a manager.
+	`paid_at` is the moment of the payment (UTC): a rental licence ends a term after it."""
 	if request.get("reference_doctype") != "Sales Order" or not request.get("reference_name"):
 		return
 	from fossdoc_shop import licensing
 
 	try:
-		licensing.issue_for_order(request.reference_name)
+		licensing.issue_for_order(request.reference_name, paid_at=paid_at)
 	except Exception:  # noqa: BLE001
 		frappe.log_error(title="The licence of the order was not made")
+
+
+def start_handover(request, paid_at=None):
+	"""The hook after the payment of a rented server (hosting/handover.py); it never fails the payment."""
+	from fossdoc_shop.hosting import handover
+
+	handover.on_paid(request, paid_at)

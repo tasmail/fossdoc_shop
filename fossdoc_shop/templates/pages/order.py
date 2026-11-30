@@ -80,3 +80,7 @@ def get_context(context):
 		and not context.pay_amount
 		and _number(doc.advance_paid) > 0
 	)
+	# the server of a rental: the address and the state in the words of the customer (hosting/status.py)
+	from fossdoc_shop.hosting import status
+
+	context.hosting = status.block(doc)

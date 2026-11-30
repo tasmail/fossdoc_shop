@@ -531,7 +531,7 @@ class TestRentalMonthsSetting(FakeSettingsMixin, FrappeTestCase):
 		self.assertEqual(store.settings()["rental_months"], 2)
 
 	def test_a_term_below_one_month_is_refused_and_a_valid_one_is_kept(self):
-		for bad in (0, -3):
+		for bad in (-3, 37, 1000):
 			doc = frappe.get_doc("Hosting Settings")
 			doc.rental_months = bad
 			with self.assertRaises(frappe.ValidationError):

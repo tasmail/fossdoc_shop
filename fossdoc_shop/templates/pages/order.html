@@ -1,6 +1,6 @@
 {#- FossDoc Shop copy of webshop/webshop/templates/pages/order.html (Webshop, branch version-15, commit a355cda).
-	Changed: only the Pay button of header_actions (and the notice that takes its place when the payment is
-	in progress). The stock one is shown for every document but a Sales Invoice
+	Changed: the Pay button of header_actions (and the notice that takes its place when the payment is
+	in progress), and the two blocks between the hosting-begin and hosting-end marks (the server of a rental). The stock one is shown for every document but a Sales Invoice
 	and prints grand_total; here the context (order.py of this app) gives pay_amount, the unpaid remainder.
 	On a Webshop upgrade diff this file with the stock one. -#}
 {% extends "templates/web.html" %}
@@ -93,6 +93,26 @@
 				{% endif %}
 			</div>
 		</div>
+
+		{# hosting-begin: the server of a rental (hosting/status.py) #}
+		{% if hosting %}
+		<div class="mt-3 p-3 border rounded" id="hosting-status">
+			<p class="mb-1"><b>{{ _("Адреса сервера") }}:</b>
+				{% if hosting.kind in ("active", "suspended") %}<a href="{{ hosting.address|e }}">{{ hosting.address|e }}</a>{% else %}{{ hosting.address|e }}{% endif %}</p>
+			<p class="mb-1" id="hosting-state">{{ hosting.text|e }}</p>
+			{% if hosting.valid_until %}<p class="mb-1 text-muted">{{ _("Діє до") }}: {{ frappe.utils.format_date(hosting.valid_until, 'medium') }}</p>{% endif %}
+			{% if hosting.choose %}
+			<form id="choose-name" class="form-inline mt-2" data-order="{{ doc.name|e }}" data-lang="{{ (doc.get('language') or '')|e }}">
+				<span class="mr-1">https://</span>
+				<input class="form-control form-control-sm mr-1" type="text" name="subdomain" maxlength="52" autocomplete="off" required>
+				<span class="mr-2">.fossdoc.com</span>
+				<button class="btn btn-primary btn-sm" type="submit">{{ _("Обрати") }}</button>
+				<span class="ml-2 text-danger" id="choose-name-error"></span>
+			</form>
+			{% endif %}
+		</div>
+		{% endif %}
+		{# hosting-end #}
 
 		{% if doc._header %}
 			{{ doc._header }}
@@ -206,6 +226,37 @@
 
 {% block script %}
 	<script> {% include "templates/pages/order.js" %}</script>
+	{# hosting-begin: the choice of another name #}
+	{% if hosting and hosting.choose %}
+	<script>
+		(function () {
+			var form = document.getElementById("choose-name");
+			if (!form) return;
+			form.addEventListener("submit", function (event) {
+				event.preventDefault();
+				var error = document.getElementById("choose-name-error");
+				error.textContent = "";
+				frappe.call({
+					method: "fossdoc_shop.hosting.api.choose_name",
+					type: "POST",
+					args: {
+						sales_order: form.dataset.order,
+						subdomain: form.elements.subdomain.value.trim().toLowerCase(),
+						lang: form.dataset.lang
+					},
+					callback: function () { window.location.reload(); },
+					error: function (response) {
+						try {
+							var messages = JSON.parse(response.responseJSON._server_messages);
+							error.textContent = JSON.parse(messages[0]).message.replace(/<[^>]*>/g, "");
+						} catch (e) { error.textContent = ""; }
+					}
+				});
+			});
+		})();
+	</script>
+	{% endif %}
+	{# hosting-end #}
 	<script>
 		window.doc_info = {
 			customer: '{{doc.customer}}',
