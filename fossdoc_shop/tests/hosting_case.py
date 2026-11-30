@@ -23,7 +23,18 @@ PAYER = "hosthand-payer@example.org"
 OTHER = "hosthand-other@example.org"
 RENTAL = cart.RENTAL_ITEM
 SETTINGS = "Hosting Settings"
-SETTING_FIELDS = ("enabled", "transport", "host", "handover_attempts", "attention_hours", "rental_months")
+IMAGE = "1" * 40  # test tags: a full sha is 40 lower-case hex characters, the value is not a real build
+WEB = "2" * 40
+SETTING_FIELDS = (
+	"enabled",
+	"transport",
+	"host",
+	"image_tag",
+	"web_tag",
+	"handover_attempts",
+	"attention_hours",
+	"rental_months",
+)
 
 
 def make_user(email):
@@ -70,7 +81,15 @@ class HostedCase(FrappeTestCase):
 		licensing.license_version, licensing.license_key = (lambda: "7.4"), (lambda: self.key)
 		self.customer = self.make_customer()
 		self.clean()
-		self.configure(enabled=1, transport="manual", host="node1", handover_attempts=3, attention_hours=24)
+		self.configure(
+			enabled=1,
+			transport="manual",
+			host="node1",
+			image_tag=IMAGE,
+			web_tag=WEB,
+			handover_attempts=3,
+			attention_hours=24,
+		)
 		self.enqueued = []
 		self.enqueue = patch.object(
 			frappe, "enqueue", lambda method, **kw: self.enqueued.append((method, kw))

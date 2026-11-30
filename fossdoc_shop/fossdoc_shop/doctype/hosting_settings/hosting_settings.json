@@ -64,7 +64,19 @@
    "fieldname": "host",
    "label": "Host name",
    "fieldtype": "Data",
-   "description": "The name of the host that the owner starts the servers on; it is shown on the Hosting hand-over page."
+   "description": "The name of the host (as ssh knows it) that the owner copies the licence and init files to; it is used in the commands of the Hosting hand-over page."
+  },
+  {
+   "fieldname": "image_tag",
+   "label": "Server image tag",
+   "fieldtype": "Data",
+   "description": "The full 40-character commit sha (0-9, a-f) of the server image that the hosting deploys, as built by its build-images. Taken from the hosting, never guessed. Empty: the hand-over page shows no command and flags the order."
+  },
+  {
+   "fieldname": "web_tag",
+   "label": "Web client image tag",
+   "fieldtype": "Data",
+   "description": "The full 40-character commit sha (0-9, a-f) of the web client image. Empty: the hand-over page shows no command and flags the order."
   },
   {
    "fieldname": "handover_attempts",
@@ -88,6 +100,8 @@
   "rental_months",
   "transport",
   "host",
+  "image_tag",
+  "web_tag",
   "handover_attempts",
   "attention_hours"
  ]

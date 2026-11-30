@@ -9,7 +9,7 @@ import frappe
 
 from fossdoc_shop import overrides
 from fossdoc_shop.hosting import cart, desk, handover, package, ready_mail, state, status
-from fossdoc_shop.tests.hosting_case import ADMIN, OTHER, HostedCase
+from fossdoc_shop.tests.hosting_case import ADMIN, IMAGE, OTHER, WEB, HostedCase
 from fossdoc_shop.tests.seed import use_language
 
 TEXTS = {
@@ -232,13 +232,71 @@ class TestDesk(HostedCase):
 		data = desk.get_package(order)
 
 		self.assertEqual(data["names"][1], "tsth-acme.fossdoc.com.json")
-		self.assertEqual(json.loads(data["init_text"]), {"org_name": "Acme", "admin_email": ADMIN})
-		self.assertEqual(data["inputs"]["host"], "node1")
-		self.assertIn("chmod 600", data["file_mode_note"])
+		self.assertEqual(json.loads(data["init_text"]), {"admin_email": ADMIN})
+		self.assertEqual(data["inputs"]["domain"], "tsth-acme.fossdoc.com")
+		self.assertEqual((data["inputs"]["image_tag"], data["inputs"]["web_tag"]), (IMAGE, WEB))
+		self.assertNotIn("host", data["inputs"])
+		self.assertIn("-m 600", data["file_mode_note"])
 		self.assertEqual(len(data["commands"]), 4)
+		self.assertTrue(data["commands"][0].startswith("ssh node1 "))
+		self.assertEqual(data["workflow"], data["commands"][3])
+		self.assertEqual((data["extension"], data["missing_tags"], data["department"]), (False, [], "Acme"))
+		self.assertEqual(
+			[g["mark"] for g in data["result_guide"]],
+			["started", "done", "refused", "failed", "no RESULT line"],
+		)
+		self.assertTrue(any("RESULT" in line for line in data["follow_commands"]))
 		self.assertFalse(data["account_has_signed_in"])
 		frappe.db.set_value("User", ADMIN, "last_login", frappe.utils.now())
 		self.assertTrue(desk.get_package(order)["account_has_signed_in"])
+
+	def test_without_the_tags_the_package_has_no_workflow_command_and_the_order_is_flagged(self):
+		order = self.make_order()
+		self.pay(order)
+		handover.handover(order)
+		self.configure(image_tag="", web_tag=IMAGE)
+
+		data = desk.get_package(order)
+		listed = desk.orders()
+
+		self.assertEqual(data["missing_tags"], ["image_tag"])
+		self.assertIsNone(data["workflow"])
+		self.assertEqual(len(data["commands"]), 3)
+		self.assertNotIn("gh workflow", "\n".join(data["commands"]))
+		self.assertEqual(listed["groups"]["handed_over"][0]["attention"], "tags_missing")
+		self.assertEqual(listed["attention"], 1)
+
+		self.configure(image_tag=IMAGE, web_tag=WEB)
+		self.assertIsNone(desk.orders()["groups"]["handed_over"][0]["attention"])
+
+	def test_an_order_of_a_server_that_exists_is_an_extension_and_never_waits_for_the_tags(self):
+		first = self.make_order("tsth-first")
+		second = self.make_order("tsth-ext")
+		# the name of the second order was first ordered by the first one: it is a new licence of that server
+		self.pay(second)
+		frappe.db.set_value("Hosted Domain", "tsth-ext", "first_order", first)
+		handover.handover(second)
+		self.configure(image_tag="", web_tag="")
+
+		data = desk.get_package(second)
+
+		self.assertEqual((data["extension"], data["action"], data["missing_tags"]), (True, "deploy", []))
+		self.assertEqual(len(data["names"]), 1)  # the licence file only: no init file
+		self.assertIsNone(data["init_text"])
+		self.assertEqual(data["inputs"]["image_tag"], package.CURRENT_IMAGE_TAG)
+		self.assertNotIn("<", data["workflow"])  # a paste must not become a shell redirect
+		self.assertIn("-f action=deploy", data["workflow"])
+		self.assertNotIn("update-licence", json.dumps(data))
+		rows = [r for g in desk.orders()["groups"].values() for r in g if r["name"] == second]
+		self.assertNotEqual(rows[0]["attention"], "tags_missing")
+
+	def test_the_flag_of_the_tags_belongs_to_the_waiting_states_only(self):
+		at = state.utcnow()
+		for word, flagged in (("handed_over", True), ("started", True), ("paid", True), ("done", False)):
+			with self.subTest(word):
+				row = frappe._dict({cart.STATE: word, cart.PAID_AT: at})
+				self.assertEqual(desk.attention(row, at, 24, True) == "tags_missing", flagged)
+		self.assertIsNone(desk.attention(frappe._dict({cart.STATE: "handed_over", cart.PAID_AT: at}), at, 24))
 
 	def test_the_page_reads_and_does_not_make_a_licence(self):
 		from fossdoc_shop import licensing

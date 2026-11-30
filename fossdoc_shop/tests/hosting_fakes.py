@@ -68,5 +68,5 @@ class FakeTransport(transport.Transport):
 				self.violations.append(("size", name))
 		if pack.init is not None:
 			value = json.loads(pack.init.decode("utf-8"))
-			if sorted(value) != ["admin_email", "org_name"]:
+			if sorted(value) != ["admin_email"]:
 				self.violations.append(("schema", pack.init_name))

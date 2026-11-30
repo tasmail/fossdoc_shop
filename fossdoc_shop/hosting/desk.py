@@ -31,14 +31,21 @@ def only_owner():
 		raise frappe.PermissionError
 
 
-def attention(row, at, limit_hours: int) -> str | None:
-	"""Why the order needs the owner (a word), or None. `row` has the state, the note, the paid time and the ready mail."""
+WAITING_FOR_PACKAGE = ("paid", "handing_over", "handed_over", "started")
+
+
+def attention(row, at, limit_hours: int, tags_missing: bool = False) -> str | None:
+	"""Why the order needs the owner (a word), or None. `row` has the state, the note, the paid time and the ready mail.
+	`tags_missing`: the order is a new server and the settings hold no valid image_tag and web_tag, so the package
+	has no command to run."""
 	status = row.get(cart.STATE) or ""
 	paid_at = row.get(cart.PAID_AT)
 	if status == "done":
 		return "ready_mail" if row.get(cart.READY_STATE) == "failed" else None
 	if status in ("failed", "unknown", "refused", "name_lost"):
 		return status  # at once: the money is taken and the customer waits for the owner's help or his own choice
+	if tags_missing and status in WAITING_FOR_PACKAGE:
+		return "tags_missing"
 	if row.get(cart.NOTE) in ("transport_fallback", "launch_unknown"):
 		return row.get(cart.NOTE)
 	if paid_at is None:
@@ -75,8 +82,25 @@ def orders() -> dict:
 		limit_page_length=500,
 	)
 	groups = {name: [] for name in ORDER}
+	no_tags = not (config["image_tag"] and config["web_tag"])
+	first = (
+		dict(
+			frappe.get_all(
+				store.DOCTYPE,
+				filters={
+					"name": ["in", [row[cart.SUBDOMAIN] for row in rows if row[cart.SUBDOMAIN]] or [""]]
+				},
+				fields=["name", "first_order"],
+				as_list=True,
+			)
+		)
+		if no_tags
+		else {}
+	)
 	for row in rows:
-		row["attention"] = attention(row, at, config["attention_hours"])
+		# only a NEW server takes the tags of the settings; an extension takes the tags that the server runs now
+		new_server = first.get(row[cart.SUBDOMAIN]) == row["name"]
+		row["attention"] = attention(row, at, config["attention_hours"], no_tags and new_server)
 		row[cart.PAID_AT] = str(row[cart.PAID_AT]) if row[cart.PAID_AT] else None
 		groups.setdefault(row[cart.STATE], []).append(row)
 	for items in groups.values():
@@ -93,9 +117,10 @@ def orders() -> dict:
 
 def built(order: str) -> package.Package:
 	try:
-		return package.build(
-			order, store.settings()["host"], issue=False
-		)  # read-only: no licence is made by a page
+		config = store.settings()
+		return package.build(  # read-only: no licence is made by a page
+			order, config["host"], issue=False, image_tag=config["image_tag"], web_tag=config["web_tag"]
+		)
 	except package.PackageError as error:
 		frappe.throw(_("The package cannot be made: {0}").format(error.code), frappe.ValidationError)
 
@@ -111,7 +136,13 @@ def get_package(order: str) -> dict:
 	return {
 		"order": order,
 		"action": made.action,
+		"extension": made.extension,
+		"department": made.department,
+		"missing_tags": made.missing_tags(),
+		"workflow": made.workflow_command(),
 		"inputs": made.inputs(),
+		"result_guide": [{"mark": mark, "text": text} for mark, text in package.RESULT_GUIDE],
+		"follow_commands": list(package.FOLLOW_COMMANDS),
 		"sizes": made.sizes(),
 		"commands": made.commands(),
 		"file_mode_note": package.FILE_MODE_NOTE,
