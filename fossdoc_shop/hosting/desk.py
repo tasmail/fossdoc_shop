@@ -165,6 +165,14 @@ def mark(order: str, result: str, reason: str | None = None, attempt: int | None
 def requeue(order: str) -> bool:
 	only_owner()
 	moved = handover.requeue(order)
+	if not moved:
+		problem = handover.requeue_problem(order)
+		frappe.db.commit()  # a place that the check claimed for an order that cannot go is given back below
+		if problem:
+			frappe.throw(
+				_(handover.REQUEUE_TEXTS.get(problem, "Cannot be sent again.")), frappe.ValidationError
+			)
+		return False
 	frappe.db.commit()
 	return moved
 

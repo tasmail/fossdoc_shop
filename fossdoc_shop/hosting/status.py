@@ -11,6 +11,7 @@ from frappe import _
 from fossdoc_shop.hosting import cart, validate
 
 PREPARING = "preparing"
+UPDATING = "updating"
 ACTIVE = "active"
 SUSPENDED = "suspended"
 REMOVED = "removed"
@@ -55,6 +56,8 @@ def block(doc) -> dict | None:
 	word = kind(doc.get(cart.STATE), doc.get(cart.INSTANCE))
 	if word is None:
 		return None
+	if doc.get(cart.ACTION) == cart.UPDATE_LICENCE and word == PREPARING:
+		word = UPDATING  # the server runs already: only its licence is being changed
 	data = {
 		"kind": word,
 		"address": f"https://{validate.derived_domain(doc.get(cart.SUBDOMAIN))}",
@@ -70,6 +73,7 @@ def block(doc) -> dict | None:
 def text(word: str) -> str:
 	"""The customer's words for the block (Ukrainian source; ru and en by the translation files)."""
 	return {
+		UPDATING: _("Ліцензію вашого сервера оновлюємо; ви отримаєте лист, коли вона буде оновлена."),
 		PREPARING: _("Сервер готується; ви отримаєте лист, коли він буде готовий."),
 		ACTIVE: _("Працює"),
 		SUSPENDED: _("Призупинено"),

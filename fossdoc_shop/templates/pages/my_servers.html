@@ -1,0 +1,67 @@
+{#- FossDoc Shop: the page "Мої сервери": the servers of the logged-in customer, a button to change the seats and the term of each one,
+	and a button to add one more. Only the servers of the account of the session are in the context (my_servers.py). -#}
+{% extends "templates/web.html" %}
+
+{% block title %}{{ _("Мої сервери") }}{% endblock %}
+
+{% block page_content %}
+<div class="my-servers" id="my-servers">
+	<h2>{{ _("Мої сервери") }}</h2>
+	{% if servers %}
+	<div class="table-responsive">
+		<table class="table">
+			<thead>
+				<tr>
+					<th>{{ _("Сервер") }}</th>
+					<th>{{ _("Місць") }}</th>
+					<th>{{ _("Діє до") }}</th>
+					<th>{{ _("Статус") }}</th>
+					<th></th>
+				</tr>
+			</thead>
+			<tbody>
+				{% for row in servers %}
+				<tr data-subdomain="{{ row.subdomain|e }}">
+					<td>{% if row.state in ("active", "suspended") %}<a href="{{ row.address|e }}">{{ row.address|e }}</a>{% else %}{{ row.address|e }}{% endif %}</td>
+					<td>{{ row.seats or "" }}</td>
+					<td>{% if row.valid_until %}{{ frappe.utils.format_date(row.valid_until, 'medium') }}{% endif %}</td>
+					<td>{{ row.state_text|e }}</td>
+					<td>
+						{% if row.can_change %}
+						<button type="button" class="btn btn-sm btn-primary change-server" data-subdomain="{{ row.subdomain|e }}">{{ _("Продовжити / змінити кількість місць") }}</button>
+						{% endif %}
+					</td>
+				</tr>
+				{% endfor %}
+			</tbody>
+		</table>
+	</div>
+	<p class="text-muted">{{ _("Новий загальний розмір сервера і строк оплачуються як нова оренда; решта попередньої не переноситься.") }}</p>
+	{% else %}
+	<p>{{ _("У вас ще немає серверів.") }}</p>
+	{% endif %}
+	<p><a class="btn btn-default" id="add-server" href="{{ calculator_url|e }}?server=new">{{ _("Додати ще один сервер") }}</a></p>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+	document.querySelectorAll("#my-servers .change-server").forEach(function (button) {
+		button.addEventListener("click", function () {
+			var name = button.getAttribute("data-subdomain");
+			button.disabled = true;
+			frappe.call({
+				method: "fossdoc_shop.hosting.api.save_cart_topup",
+				type: "POST",
+				args: { subdomain: name, lang: frappe.boot ? frappe.boot.lang : undefined },
+				callback: function (r) {
+					// a cart with a rental line is now the new licence of the server: on to the cart; else to the calculator
+					var cart = r.message && r.message.cart;
+					window.location.href = cart ? {{ cart_url|tojson }} : {{ calculator_url|tojson }} + "?server=" + encodeURIComponent(name);
+				},
+				error: function () { button.disabled = false; },
+			});
+		});
+	});
+</script>
+{% endblock %}

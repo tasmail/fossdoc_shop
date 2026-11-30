@@ -137,6 +137,31 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
     marks the order for the owner, keeps the run, sends one note to `failure_mail` (no secret, the buyer's address masked) and the Desk
     page gets the button "Повторити". The token is the password field `hosting_token` (read with `get_password`, never logged). Without
     the token and a good key the manual way is used and the owner is told.
+  - M5b, several servers and a new licence (`hosting/servers.py`, `topup_mail.py`, the page `/my-servers`): a customer may own any
+    number of servers (each paid rental order of a new name is one; the account is the e-mail of the order). The page "Мої сервери"
+    and `hosting.api.my_servers` list only the servers of the session account (seats, end of the licence, state) and the cart gets two
+    choices from it: a new server (`save_cart_fields`) or a change of one that exists (`save_cart_topup`; the cart then holds
+    `hosting_action = update-licence` and the name of the server, its firm is the stored one, no name is reserved). The customer pays
+    the new total of seats for the full term like a new rental (no refund, no carry-over). One new licence of a server is on its way at
+    a time (`Hosted Domain.topup_order`). The licence goes through the same transport with the action `update-licence` and no e-mail;
+    the host sends the buyer nothing, so after the run succeeded the shop sets the seats and the end on the server and sends the
+    customer one short mail "Ліцензію оновлено". A licence that was sent is never sent again. The two links in the price and cart
+    pages call these two methods from the front end of the site.
+  - The front-end contract of the price and cart pages (the front end is not in this app):
+    - `fossdoc_shop.hosting.api.my_servers` (GET, logged-in) answers `{"enabled": bool, "servers": [{"subdomain", "address", "seats",
+      "valid_until", "state", "can_change"}]}`; `state` is one of `active`, `suspended`, `removed`, `creating`, `updating`;
+      `can_change` is False while the server is being made, removed or has a new licence on its way. Show the two links only when the
+      list is not empty: "new server" and "change an existing one" (the list of the servers with `can_change`).
+    - New server: the name and firm step as before, `save_cart_fields` (it also sets `hosting_action = deploy` on the cart).
+    - Existing server: first ONE rental line in the cart with the quantity = the NEW TOTAL of seats, then `save_cart_topup(subdomain)`.
+      It answers `{"subdomain", "cart": true}`; `cart: false` means the cart has no rental line yet: add it (or go to the calculator)
+      and call the method again. The page "Мої сервери" sends the customer to the calculator with `?server=<subdomain>` for a change of
+      that server and with `?server=new` for one more server; the calculator keeps the word and calls the method above.
+    - `hosting_action = update-licence` and the name of the server stay on the cart until the next call of `save_cart_fields` (new
+      server) or `save_cart_topup` (another server): the LAST call wins and the order that is made from the cart is what the cart
+      holds. A front end that lets the customer switch between "new" and "existing" must call the matching method at every switch
+      (the cart of an order that was placed is never reused: the next cart starts empty). A cart whose rental line is removed holds
+      no hosting values when it is ordered again (the order drops them).
   - The order page shows the address, the state in the customer's words and the end of the licence; a lost or refused name gets a form
     (`hosting.api.choose_name`).
 

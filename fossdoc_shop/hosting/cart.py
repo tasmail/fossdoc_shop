@@ -24,8 +24,12 @@ SUBDOMAIN = "hosting_subdomain"
 ORG_NAME = "hosting_org_name"
 ADMIN_EMAIL = "hosting_admin_email"
 STATE = "hosting_state"
+ACTION = (
+	"hosting_action"  # "" or deploy: a new server; update-licence: a new licence of a server the account owns
+)
+DEPLOY, UPDATE_LICENCE = "deploy", "update-licence"
 # every hosting field of an order: all of them are frozen once a Payment Request exists
-FIELDS = (SUBDOMAIN, ORG_NAME, ADMIN_EMAIL, STATE)
+FIELDS = (SUBDOMAIN, ORG_NAME, ADMIN_EMAIL, STATE, ACTION)
 STATES = (
 	"paid",
 	"handing_over",
@@ -132,13 +136,22 @@ def ensure_fields():
 			"insert_after": ADMIN_EMAIL,
 			"read_only": 1,
 		},
+		{
+			"fieldname": ACTION,
+			"fieldtype": "Select",
+			"options": f"\n{DEPLOY}\n{UPDATE_LICENCE}",
+			"label": "Hosting action",
+			"insert_after": STATE,
+			"read_only": 1,
+			"description": "update-licence: the order is a new licence (seats, term) of the server named in Server address.",
+		},
 	]
 	control = [
 		{
 			"fieldname": "hosting_control_section",
 			"fieldtype": "Section Break",
 			"label": "Server hand-over",
-			"insert_after": STATE,
+			"insert_after": ACTION,
 			"collapsible": 1,
 		},
 		{
@@ -388,7 +401,10 @@ def order_account(doc) -> str:
 
 def check_cart_order(doc, user: str):
 	"""The order of the cart with the rental item must hold a valid name that is still reserved for this account, a
-	valid organisation name and the administrator e-mail that the server froze when the name was reserved."""
+	valid organisation name and the administrator e-mail that the server froze when the name was reserved. An order of
+	the action `update-licence` holds the name of a server of the account instead (`check_topup_order`)."""
+	if doc.get(ACTION) == UPDATE_LICENCE:
+		return check_topup_order(doc, user)
 	subdomain = doc.get(SUBDOMAIN) or ""
 	if not subdomain:
 		frappe.throw(_("Оберіть адресу сервера перед оформленням замовлення."), frappe.ValidationError)
@@ -424,3 +440,23 @@ def check_cart_order(doc, user: str):
 		frappe.throw(
 			_("Адресу сервера потрібно обрати ще раз: поверніться до кошика."), frappe.ValidationError
 		)
+
+
+def check_topup_order(doc, user: str):
+	"""A new licence (more or fewer seats, a new term) for a server of the account: the name and the organisation are
+	the server's own, never typed again, and the server must be in a state that the host accepts, with no other new
+	licence on its way."""
+	from fossdoc_shop.hosting import servers
+
+	subdomain = doc.get(SUBDOMAIN) or ""
+	server = servers.owned(subdomain, user)
+	if not server:
+		frappe.throw(_("Ця адреса недоступна. Оберіть іншу."), frappe.ValidationError)
+	problem = servers.topup_problem(server)
+	if problem:
+		frappe.throw(servers.problem_text(problem), frappe.ValidationError)
+	email = doc.get(ADMIN_EMAIL) or user
+	if not validate.admin_email_valid(email):
+		frappe.throw(_("Оберіть адресу сервера перед оформленням замовлення."), frappe.ValidationError)
+	doc.set(ORG_NAME, server.org_name)  # the firm of the server, as it was typed once
+	doc.set(ADMIN_EMAIL, email)

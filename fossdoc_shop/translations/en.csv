@@ -186,3 +186,23 @@ QR коди,QR codes
 Оплату отримано. Ця адреса виявилась недоступною. Оберіть іншу на цій сторінці; доплачувати не потрібно.,Payment received. This address turned out to be unavailable. Choose another one on this page; nothing more to pay.
 Оплату отримано. Обрана вами адреса більше недоступна. Оберіть іншу на сторінці замовлення (кнопка нижче); доплачувати не потрібно.,Payment received. The address you chose is no longer available. Choose another one on the order page (button below); nothing more to pay.
 "Зарезервовані імена: малі літери a-z, цифри та дефіс, по одному в рядку.","Reserved names: lower case letters a-z, digits and hyphens, one per line."
+"Оплату отримано. Ліцензію вашого сервера оновлюємо; FossDoc надішле вам лист, коли вона буде оновлена.",Payment received. The licence of your server is being updated; FossDoc will e-mail you when it is done.
+"Ліцензію вашого сервера оновлюємо; ви отримаєте лист, коли вона буде оновлена.",The licence of your server is being updated; you will get an e-mail when it is done.
+Ліцензію вашого сервера оновлено:,The licence of your server is updated:
+Ліцензію вашого сервера FossDoc оновлено,The licence of your FossDoc server is updated
+Кількість місць,Seats
+"Нові умови вже діють, нічого робити не потрібно.",The new terms are in force already; there is nothing for you to do.
+Цей сервер зараз не можна змінити: він створюється або видалений.,This server cannot be changed now: it is being created or is removed.
+Для цього сервера вже оплачено зміну ліцензії. Дочекайтеся листа про її оновлення.,A change of the licence of this server is already paid. Wait for the e-mail that it is done.
+Цей сервер зараз не можна змінити.,This server cannot be changed now.
+Мої сервери,My servers
+Сервер,Server
+Місць,Seats
+Створюється,Being created
+Оновлюється,Being updated
+Продовжити / змінити кількість місць,Extend / change the number of seats
+Додати ще один сервер,Add another server
+У вас ще немає серверів.,You have no servers yet.
+"Увійдіть, щоб побачити свої сервери.",Sign in to see your servers.
+Новий загальний розмір сервера і строк оплачуються як нова оренда; решта попередньої не переноситься.,The new total number of seats and the term are paid like a new rental; the rest of the old term is not carried over.
+Статус,Status

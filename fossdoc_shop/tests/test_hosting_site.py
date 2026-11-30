@@ -211,8 +211,12 @@ class TestApi(HostingCase):
 		self.assertNotIn(api.save_cart_fields, frappe.guest_methods)
 		self.assertIn(api.save_cart_fields, frappe.whitelisted)
 		public = [n for n in dir(api) if callable(getattr(api, n)) and getattr(api, n) in frappe.whitelisted]
-		self.assertEqual(sorted(public), ["choose_name", "enabled", "save_cart_fields"])
+		self.assertEqual(
+			sorted(public), ["choose_name", "enabled", "my_servers", "save_cart_fields", "save_cart_topup"]
+		)
 		self.assertNotIn(api.choose_name, frappe.guest_methods)
+		for closed in (api.my_servers, api.save_cart_topup):
+			self.assertNotIn(closed, frappe.guest_methods)
 
 	def test_enabled_follows_the_switch_and_is_off_by_default(self):
 		frappe.set_user("Guest")

@@ -1,0 +1,38 @@
+"""Context of the page "Мої сервери" (/my-servers): the servers of the logged-in customer and nothing else.
+
+The account is the session user and nothing in the request chooses it, so a customer cannot see the server of another
+account; a guest is sent to the login page and sees nothing.
+"""
+
+import frappe
+from frappe import _
+
+from fossdoc_shop.hosting import servers, store
+
+
+def words() -> dict:
+	"""The customer's words for the state of a server (Ukrainian source; ru and en by the translation files)."""
+	return {
+		servers.ACTIVE: _("Працює"),
+		servers.SUSPENDED: _("Призупинено"),
+		servers.REMOVED: _("Видалено"),
+		servers.CREATING: _("Створюється"),
+		servers.UPDATING: _("Оновлюється"),
+	}
+
+
+def get_context(context):
+	from fossdoc_shop import branding
+
+	if frappe.session.user == "Guest":
+		frappe.local.flags.redirect_location = "/login?redirect-to=/my-servers"
+		raise frappe.Redirect
+	context.no_cache = 1
+	context.title = _("Мої сервери")
+	rows = servers.rows_of(frappe.session.user) if store.settings()["enabled"] else []
+	text = words()
+	context.servers = [{**row, "state_text": text.get(row["state"], "")} for row in rows]
+	brand = branding.brand()
+	context.calculator_url = brand["calculator_url"]
+	context.cart_url = brand["cart_url"]
+	return context
