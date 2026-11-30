@@ -8,7 +8,7 @@ from unittest.mock import patch
 import frappe
 
 from fossdoc_shop.hosting import api, cart, handover, package, state, transport
-from fossdoc_shop.tests.hosting_case import ADMIN, OTHER, RENTAL, HostedCase, run_threads
+from fossdoc_shop.tests.hosting_case import ADMIN, IMAGE, OTHER, RENTAL, WEB, HostedCase, run_threads
 from fossdoc_shop.tests.hosting_fakes import FakeTransport
 
 
@@ -174,7 +174,7 @@ class TestManualHandover(HostedCase):
 		order = self.paid()
 		handover.handover(order)
 
-		made = package.build(order, "node1")
+		made = package.build(order, "node1", image_tag=IMAGE, web_tag=WEB)
 
 		from fossdoc_shop import licensing
 
@@ -183,8 +183,10 @@ class TestManualHandover(HostedCase):
 		raw = raw.encode("utf-8") if isinstance(raw, str) else raw
 		self.assertEqual(made.licence, raw)
 		self.assertEqual(made.init_name, "tsth-acme.fossdoc.com.json")
-		self.assertEqual(json.loads(made.init), {"org_name": "Acme", "admin_email": ADMIN})
-		self.assertEqual(made.inputs()["order_ref"], order)
+		self.assertEqual(json.loads(made.init), {"admin_email": ADMIN})
+		self.assertEqual(made.order_ref, order)
+		self.assertEqual(made.inputs()["domain"], "tsth-acme.fossdoc.com")
+		self.assertEqual(made.department, "Acme")  # the licence owner is the organisation of the order
 		self.assertEqual(made.action, "deploy")
 
 	def test_the_licence_ends_a_term_after_the_payment_and_not_after_the_call(self):
@@ -631,20 +633,9 @@ class TestFakeTransport(FakeMixin, HostedCase):
 		self.assertNotIn(ADMIN, text)
 		self.assertNotIn("Acme", text)
 		self.assertNotIn("<", text)  # no XML
-		self.assertEqual(
-			sorted(inputs),
-			[
-				"action",
-				"confirm",
-				"confirm_domain",
-				"host",
-				"init_file",
-				"licence_file",
-				"order_ref",
-				"subdomain",
-			],
-		)
-		self.assertEqual(inputs["order_ref"], order)
+		self.assertEqual(sorted(inputs), ["action", "domain", "image_tag", "licence_file", "web_tag"])
+		self.assertEqual(inputs["domain"], "tsth-acme.fossdoc.com")
+		self.assertEqual((inputs["image_tag"], inputs["web_tag"]), (IMAGE, WEB))
 
 	def test_a_clear_failure_of_prepare_is_tried_again_with_the_attempt_one_higher_and_nothing_is_launched(
 		self,

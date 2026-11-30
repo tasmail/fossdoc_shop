@@ -34,12 +34,17 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 				const links = p.names
 					.map((n) => '<a href="/api/method/' + method("download") + "?order=" + encodeURIComponent(order) + "&name=" + encodeURIComponent(n) + '">' + esc(n) + " (" + p.sizes[n] + " B)</a>")
 					.join("<br>");
+				const guide = p.result_guide.map((g) => "<li><b>" + esc(g.mark) + "</b>: " + esc(g.text) + "</li>").join("");
 				const html =
 					"<p>" + esc(p.file_mode_note) + "</p>" +
+					(p.missing_tags.length ? "<p class='text-danger'><b>" + __("Tags missing: set them in Hosting Settings ({0}).", [p.missing_tags.join(", ")]) + "</b> " + __("There is no command to start the run until both are set.") + "</p>" : "") +
+					(p.extension ? "<p class='text-warning'>" + __("This is a new licence of a server that already runs: start the same deploy with the new licence file and the tags that server runs now (the image tags in the summary of its last deploy run). New tags would update the server.") + "</p>" : "") +
+					(p.department ? "<p>" + __("The main department of a new server is named after the licence owner: {0}", [esc(p.department)]) + "</p>" : "") +
 					"<p><b>" + __("Files") + "</b><br>" + links + "</p>" +
 					(p.init_text ? "<p><b>" + __("Init file") + "</b></p><pre>" + esc(p.init_text) + "</pre>" : "") +
 					"<p><b>" + __("Values of the workflow") + "</b></p><pre>" + esc(inputs) + "</pre>" +
 					"<p><b>" + __("Commands") + "</b></p><pre>" + esc(p.commands.join("\n")) + "</pre>" +
+					"<p><b>" + __("The result of the run, and the mark to give") + "</b></p><ul>" + guide + "</ul><pre>" + esc(p.follow_commands.join("\n")) + "</pre>" +
 					(p.account_has_signed_in ? "" : "<p class='text-warning'>" + __("The account of the order has never signed in.") + "</p>");
 				frappe.msgprint({ title: esc(order), message: html, wide: true });
 			},

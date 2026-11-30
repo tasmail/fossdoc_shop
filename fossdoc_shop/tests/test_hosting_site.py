@@ -87,6 +87,35 @@ class TestDocTypes(HostingCase):
 		perms = frappe.get_meta(SETTINGS).permissions
 		self.assertFalse(any(p.delete or p.share or p.print or p.email for p in perms))
 
+	def test_the_image_tags_are_web_settings_checked_as_the_host_checks_them(self):
+		meta = frappe.get_meta(SETTINGS)
+		for name in ("image_tag", "web_tag"):
+			self.assertEqual(meta.get_field(name).fieldtype, "Data")
+			self.assertFalse(meta.get_field(name).default)  # no tag is invented
+		self.addCleanup(frappe.db.set_single_value, SETTINGS, "image_tag", "")
+		self.addCleanup(frappe.db.set_single_value, SETTINGS, "web_tag", "")
+		for bad in ("abc", "g" * 40, "A" * 40, "a" * 39, "a" * 41, "a" * 40 + "x"):
+			with self.subTest(bad[:8], len=len(bad)):
+				doc = frappe.get_doc(SETTINGS)
+				doc.image_tag, doc.web_tag = bad, ""
+				with self.assertRaises(frappe.ValidationError):
+					doc.save()
+		good, other = "0123456789abcdef" * 2 + "01234567", "f" * 40
+		doc = frappe.get_doc(SETTINGS)
+		doc.image_tag, doc.web_tag = f"  {good} ", other
+		doc.save()
+		settings = store.settings()
+		self.assertEqual((settings["image_tag"], settings["web_tag"]), (good, other))
+		doc.image_tag = doc.web_tag = (
+			""  # empty is allowed: the hand-over page then says the tags are missing
+		)
+		doc.save()
+		settings = store.settings()
+		self.assertEqual((settings["image_tag"], settings["web_tag"]), ("", ""))
+		# a value that got into the table without the form is not trusted either
+		frappe.db.set_single_value(SETTINGS, "image_tag", "not-a-sha")
+		self.assertEqual(store.settings()["image_tag"], "")
+
 	def test_a_guest_and_a_customer_cannot_read_a_reservation(self):
 		frappe.get_doc(
 			{"doctype": "Hosted Domain", "subdomain": "tsthost1", "account": A, "admin_email": A}

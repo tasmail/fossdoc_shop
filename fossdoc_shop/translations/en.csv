@@ -173,8 +173,6 @@ QR коди,QR codes
 Термін оренди сервера має бути не менше 1 місяця.,The term of a server rental must be at least 1 month.
 Ваш сервер FossDoc готовий,Your FossDoc server is ready
 Ваш сервер готовий:,Your server is ready:
-"У веб-клієнті пароль не потрібен: під час входу одноразовий код (OTP) надсилається на адресу електронної пошти, з якою ви зареєструвалися:","No password is needed to sign in to the web client: when you sign in, a one-time code (OTP) is sent to the e-mail address you registered with:"
-Нікому не повідомляйте цей код.,Do not share this code with anyone.
 Адреса сервера,Server address
 Діє до,Valid until
 Обрати,Choose
@@ -189,3 +187,12 @@ QR коди,QR codes
 Оплату отримано. Обрана вами адреса більше недоступна. Оберіть іншу на цій сторінці; доплачувати не потрібно.,Payment received. The address you chose is no longer available. Choose another one on this page; nothing more to pay.
 Оплату отримано. Ця адреса виявилась недоступною. Оберіть іншу на цій сторінці; доплачувати не потрібно.,Payment received. This address turned out to be unavailable. Choose another one on this page; nothing more to pay.
 Оплату отримано. Обрана вами адреса більше недоступна. Оберіть іншу на сторінці замовлення (кнопка нижче); доплачувати не потрібно.,Payment received. The address you chose is no longer available. Choose another one on the order page (button below); nothing more to pay.
+Як увійти:,How to sign in:
+Відкрийте адресу сервера у браузері.,Open the address of the server in your browser.
+Оберіть вкладку «За кодом з пошти».,Choose the tab «За кодом з пошти» (sign in with a code from e-mail).
+У полі входу введіть Administrator або свою адресу електронної пошти:,In the sign-in field type Administrator or your e-mail address:
+Натисніть «Надіслати код».,Press «Надіслати код» (send the code).
+"Введіть код із листа, який надійде на цю адресу. Код діє 10 хвилин.",Type the code from the e-mail that arrives at this address. The code is valid for 10 minutes.
+Пароля немає і він не потрібен. Нікому не повідомляйте цей код.,There is no password and you do not need one. Do not share this code with anyone.
+"Поки що увійти можна лише у веб-версії, у браузері.","For now you can sign in only in the web version, in your browser."
+Тег образу: рівно 40 символів 0-9 і a-f (повний sha коміту).,Image tag: exactly 40 characters 0-9 and a-f (the full commit sha).

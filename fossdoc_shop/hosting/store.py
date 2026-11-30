@@ -17,6 +17,14 @@ DEFAULT_ATTENTION_HOURS = 24
 _COLUMNS = ("status", "expires_at", "account", "org_name", "admin_email", "customer", "first_order")
 
 
+def _tag(value) -> str:
+	"""A tag of the settings as the host takes it (40 lower-case hex characters), or "" when it is empty or not valid."""
+	from fossdoc_shop.hosting import package
+
+	value = (value or "").strip()
+	return value if package.valid_tag(value) else ""
+
+
 def settings() -> dict:
 	"""The switch and the limits, with the defaults of the plan for a value that is not set."""
 	get = frappe.db.get_single_value
@@ -29,6 +37,8 @@ def settings() -> dict:
 		),
 		"transport": (get(SETTINGS, "transport") or "manual").strip(),
 		"host": (get(SETTINGS, "host") or "").strip(),
+		"image_tag": _tag(get(SETTINGS, "image_tag")),
+		"web_tag": _tag(get(SETTINGS, "web_tag")),
 		"max_attempts": max(int(get(SETTINGS, "handover_attempts") or DEFAULT_HANDOVER_ATTEMPTS), 1),
 		"attention_hours": max(int(get(SETTINGS, "attention_hours") or DEFAULT_ATTENTION_HOURS), 1),
 	}

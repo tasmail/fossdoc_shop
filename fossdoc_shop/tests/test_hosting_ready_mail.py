@@ -12,10 +12,32 @@ from fossdoc_shop.hosting import cart, handover, ready_mail, state
 from fossdoc_shop.tests.hosting_case import ADMIN, PAYER, HostedCase
 from fossdoc_shop.tests.seed import seed_settings
 
-OTP = {
-	"uk": "одноразовий код (OTP) надсилається на адресу електронної пошти, з якою ви зареєструвалися",
-	"ru": "одноразовый код (OTP) отправляется на адрес электронной почты, с которым вы зарегистрировались",
-	"en": "a one-time code (OTP) is sent to the e-mail address you registered with",
+# the steps of the sign-in as the host's web client shows them: the tab, the login word, the button, the 10 minutes
+STEPS = {
+	"uk": (
+		"Оберіть вкладку «За кодом з пошти»",
+		"введіть Administrator або свою адресу електронної пошти",
+		"Натисніть «Надіслати код»",
+		"Код діє 10 хвилин",
+		"Пароля немає і він не потрібен",
+		"лише у веб-версії",
+	),
+	"ru": (
+		"Выберите вкладку «За кодом з пошти»",
+		"введите Administrator или свой адрес электронной почты",
+		"Нажмите «Надіслати код»",
+		"Код действует 10 минут",
+		"Пароля нет, и он не нужен",
+		"только в веб-версии",
+	),
+	"en": (
+		"Choose the tab «За кодом з пошти»",
+		"type Administrator or your e-mail address",
+		"Press «Надіслати код»",
+		"The code is valid for 10 minutes",
+		"There is no password and you do not need one",
+		"only in the web version",
+	),
 }
 SUBJECT = {
 	"uk": "Ваш сервер FossDoc готовий",
@@ -158,26 +180,45 @@ class TestText(MailCase):
 		ready_mail.deliver(order)
 		return self.sent[-1]
 
-	def test_the_letter_is_in_the_language_of_the_order_with_the_address_and_the_otp_sentence(self):
+	def test_the_letter_is_in_the_language_of_the_order_with_the_address_and_the_steps_of_the_sign_in(self):
 		for lang in ("uk", "ru", "en"):
 			with self.subTest(lang):
 				mail = self.render(lang)
 				text = mail["message"]
 				self.assertEqual(mail["subject"], SUBJECT[lang])
 				self.assertIn(f"https://tsth-{lang}.fossdoc.com", text)
-				self.assertIn(OTP[lang], text)
+				for step in STEPS[lang]:
+					self.assertIn(step, " ".join(text.split()))
 				self.assertIn(ADMIN, text)
 				self.assertEqual(mail["recipients"], [ADMIN])
 
-	def test_the_english_letter_is_the_text_of_the_plan(self):
-		text = frappe.utils.strip_html_tags(self.render("en")["message"])
+	def test_the_english_letter_has_the_real_steps_and_promises_no_password_and_no_other_client(self):
+		text = " ".join(frappe.utils.strip_html_tags(self.render("en")["message"]).split())
 
 		self.assertIn("Your server is ready: https://tsth-en.fossdoc.com", text)
-		self.assertIn(
-			"No password is needed to sign in to the web client: when you sign in, a one-time code (OTP) is sent to the "
-			f"e-mail address you registered with: {ADMIN}. Do not share this code with anyone.",
-			" ".join(text.split()),
-		)
+		self.assertIn(f"type Administrator or your e-mail address: {ADMIN}", text)
+		self.assertLess(text.index("Choose the tab"), text.index("Press"))
+		self.assertLess(text.index("Press"), text.index("The code is valid"))
+		self.assertIn("Do not share this code with anyone.", text)
+		for word in ("OTP", "one-time", "desktop", "console", "Q-I1"):
+			self.assertNotIn(word, text)
+
+	def test_the_letter_names_no_technical_detail_for_a_customer(self):
+		for lang in ("uk", "ru", "en"):
+			with self.subTest(lang):
+				text = frappe.utils.strip_html_tags(self.render(lang)["message"]).lower()
+				for word in (
+					"ssh",
+					"docker",
+					"sudo",
+					"/srv",
+					"workflow",
+					".json",
+					"terminal",
+					"123",
+					"пароль: ",
+				):
+					self.assertNotIn(word, text)
 
 	def test_the_letter_has_no_licence_no_file_no_token_and_no_other_address(self):
 		for lang in ("uk", "ru", "en"):

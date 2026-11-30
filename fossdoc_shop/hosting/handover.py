@@ -149,7 +149,7 @@ def handover(order: str) -> str:
 
 def _handover(order: str, attempt: int, config: dict) -> str:
 	try:
-		made = package.build(order, config["host"])
+		made = package.build(order, config["host"], image_tag=config["image_tag"], web_tag=config["web_tag"])
 	except package.PackageError as error:
 		frappe.db.rollback()
 		result = release(order, attempt, error.code, config)
