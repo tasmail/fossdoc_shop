@@ -78,11 +78,15 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
 (the same page holds the reservation time, 30 minutes, and the limit of 2 reservations per account).
 
 - `hosting/validate.py` is the pure validator of the tenant name (the first label of `<name>.fossdoc.com`), of the organisation name
-  and of the administrator e-mail, with the rules of the hosting document. It is tested on every line of
-  `hosting/vectors/domain-vectors.txt`. That file is TEMPORARY (see its header) until `prod/domain-vectors.txt` of
-  `tasmail/fossdoc-infra` exists: copy it as `hosting/vectors/host-domain-vectors.txt` with a first line
-  `# source: tasmail/fossdoc-infra@<sha>` and its sha256 in `host-domain-vectors.txt.sha256`; the tests then compare the validator
-  with it and fail on any difference, and the temporary file is deleted.
+  and of the administrator e-mail, with the rules of the hosting document. It is tested on every line of the host's own vector
+  files: `hosting/vectors/host-domain-vectors.txt` (`[names]`) and `host-init-vectors.txt` (`[subdomain]`, `[org_name]`, `[email]`),
+  copies of `prod/domain-vectors.txt` and `prod/init-vectors.txt` of `tasmail/fossdoc-infra` under a first line
+  `# source: tasmail/fossdoc-infra@<sha>`, each with its sha256 in a `.sha256` file; the tests fail when a copy no longer matches its
+  pin or when the validator differs from a line (the verdict or the number of the first rule). To take a newer host vector copy it
+  again under a new source line, update the pin and fix the validator in the same pull request.
+  `shop-domain-vectors.txt` is the shop's own supplement (cases the host file lacks); it is not the source of truth. The org name is
+  checked as typed by `org_name_rule` (the order of the host); the shop's normalisation (typographic apostrophes and quotes, NFC) is
+  applied before it, and the host does not use `org_name` at all (the department is named after the licence owner).
 - `Hosted Domain` is one row per name (the name of the record is the subdomain, so the database key decides a race), with no change
   history (it holds the administrator e-mail) and no permission for a customer or a guest.
 - `hosting/reservation.py` is the claim, the renewal and the lazy take-over of an expired reservation, as plain Python over a store

@@ -1,0 +1,513 @@
+# source: tasmail/fossdoc-infra@7840a94cd224fca9a58c7a69dfae8b76d1a7c371 prod/init-vectors.txt (copied unchanged below this line; refresh by a PR, see tests/hosting_vectors.py)
+# The shared vector of the inputs of the initialization (docs/tenant-hosting.md, 24.7): the ONE list of cases for `scripts/tenant.sh validate-init-inputs` and for the text
+# test of the workflow. The reader is scripts/tenant_vectors.py; the test is scripts/tenant_test.sh (part 3). The format of a line and of the escapes is the one of
+# prod/domain-vectors.txt: fields separated by a TAB, never trimmed; \n \r \t \\ \xHH (one raw byte) \uHHHH \UHHHHHHHH expanded; a last field is a note.
+#
+# [subdomain] [org_name] [email]   `valid TAB value` or `invalid TAB value TAB rule`: the id of the FIRST rule that fails.
+# [init-file]                      `valid TAB - TAB name TAB mode TAB content` or `invalid TAB rule TAB name TAB mode TAB content`. The test builds an inbox: the file `name`
+#   with the mode (octal; symlink = the name is a link to a good file; hardlink = the file has a second link; dir = a directory; fifo = a pipe; missing = no such file) and the
+#   content, in which only @@HH (one raw byte), @@@@ (the text @@) and @@pad:N (N spaces) are expanded, so JSON escapes are written as they are.
+#   Every address and name in a content carries a marker (buyer, Acme, Фосс): the test requires that no output ever contains one.
+#
+# [subdomain]  the first label of <label>.fossdoc.com; rules 1 to 8 of section 4 apply to the derived domain (rule 4 cannot fail: the last label is the zone's)
+#   0 one label: not empty, no dot
+# [org_name]   1 2 to 100 characters   2 only the Basic Multilingual Plane, no lone surrogate   3 no control, format or bidirectional control character (a trailing newline,
+#              U+202E, U+200E, ZWJ, BOM, U+2028)   4 only letters of any script, digits, a space and . , - ' " & ( ) / №   5 NFC   6 no leading or trailing space
+#              7 no double space   8 not only digits
+# [email]      1 1 to 254 characters   2 printable ASCII without a space (no whitespace, newline, control or non-ASCII character)   3 no display name, angle brackets, quotes
+#              or comment   4 exactly one @, both parts not empty   5 the local part has at most 64 characters   6 the local part has only [A-Za-z0-9._%+-]
+#              7 no leading, trailing or doubled dot in the local part   8.1 the domain is lower-case [a-z0-9.-]   8.2 the domain has at least 4 characters
+#              8.3 the domain has two labels or more, each 1 to 63 characters, no hyphen at either end, no empty label   8.4 the last label starts with a letter
+#              8.5 a label with -- in positions 3 and 4 starts with xn--.
+#              The accepted set is a subset of what `new MailAddress(value).Address == value` accepts (FossDoc/Server/RestApi.EmailOtp/EmployeeLocator.cs:86-102).
+# [init-file]  1 the file name is [A-Za-z0-9][A-Za-z0-9._-]{0,99}   2 it exists in the inbox as a regular file with one link   3 not group- or world-writable, no setuid, setgid or sticky bit
+#              4 1 byte to 4 KiB   5 valid UTF-8   6 one JSON object   7 a duplicate key (in any object, a nested one too)   8 an unknown key   9 a missing key   10 both values are strings
+#              org_name.<id> and admin_email.<id>: the value fails the rule <id> of the section above.
+
+[subdomain]
+valid	acme1
+valid	a-b-c
+valid	docflow
+valid	xn--a
+valid	12345
+valid	acme1-corp
+valid	fossdoc
+valid	mysql1
+valid	abcde
+valid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+valid	xn--80ak6aa92e
+valid	a1b2c3
+invalid		0	empty
+invalid	acme1.sub	0	a dot
+invalid	.acme1	0
+invalid	acme1.	0
+invalid	acme1.fossdoc.com	0	a whole domain typed instead of the first label
+invalid	a.b	0
+invalid	.	0
+invalid	..	0
+invalid	Acme1	1	upper case
+invalid	ACME1	1	upper case
+invalid	aCme1	1	upper case
+invalid	acme1\n	1	a trailing newline
+invalid	acme1\r	1
+invalid	\nacme1	1
+invalid	acme1\x00	1
+invalid	\x20acme1	1
+invalid	acme1\x20	1
+invalid	acme_1	1
+invalid	acme*	1
+invalid	*	1
+invalid	acme1%2e	1
+invalid	acme1:80	1
+invalid	acme1/x	1
+invalid	acme1\\x	1
+invalid	bücher	1	an IDN must be punycode
+invalid	acme1@x	1
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	2	53 characters: 65 in all
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	2
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	2
+invalid	-acme1	3
+invalid	acme1-	3
+invalid	-	3
+invalid	--	3
+invalid	-----	3
+invalid	ab--cde	5
+invalid	ab---cd	5
+invalid	wx--abc	5
+invalid	zz--zz	5
+invalid	www	6	a reserved platform name
+invalid	shop	6	a reserved platform name
+invalid	qa	6	a reserved platform name
+invalid	staging	6	a reserved platform name
+invalid	mail	6	a reserved platform name
+invalid	docs	6	a reserved platform name
+invalid	api	6	a reserved platform name
+invalid	admin	6	a reserved platform name
+invalid	mx	6	a reserved platform name
+invalid	smtp	6	a reserved platform name
+invalid	imap	6	a reserved platform name
+invalid	git	6	a reserved platform name
+invalid	ns1	6	a reserved platform name
+invalid	ns2	6	a reserved platform name
+invalid	status	6	a reserved platform name
+invalid	acme1.www	0	a dot beats a reserved name
+invalid	mysql	7	the name of a service or host of the stack
+invalid	server	7	the name of a service or host of the stack
+invalid	web	7	the name of a service or host of the stack
+invalid	mailrelay	7	the name of a service or host of the stack
+invalid	iiop-gateway	7	the name of a service or host of the stack
+invalid	iiop-upstream	7	the name of a service or host of the stack
+invalid	edge	7	the name of a service or host of the stack
+invalid	localhost	7	the name of a service or host of the stack
+invalid	fossdoc-mysql	7	the name of a service or host of the stack
+invalid	acme	8	fewer than 5 characters
+invalid	ab	8	fewer than 5 characters
+invalid	a	8	fewer than 5 characters
+invalid	abcd	8	fewer than 5 characters
+invalid	a-b	8	fewer than 5 characters
+invalid	ab-c	8	fewer than 5 characters
+invalid	1234	8	fewer than 5 characters
+invalid	xn-a	8	fewer than 5 characters
+invalid	ns3	8	fewer than 5 characters
+invalid	x	8	fewer than 5 characters
+
+[org_name]
+valid	Acme
+valid	Ab
+valid	Фосс-Он-Лайн
+valid	ТОВ "Фосс-Он-Лайн"
+valid	Acme & Sons (Kyiv), Ltd.
+valid	№ 5
+valid	Вишневий сад
+valid	O'Brien/Partners
+valid	Acme 2
+valid	1С
+valid	12 34
+valid	1.5
+valid	Обʼєднання
+valid	Acme-2026
+valid	米国会社
+valid	مشروع
+valid	AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+valid	ФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФ1
+invalid		1	empty
+invalid	A	1	1 character
+invalid	Ф	1
+invalid	1	1
+invalid	AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA	1	101 characters
+invalid	AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA	1
+invalid	ФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФФ	1
+invalid	Acme 😀	2	outside the BMP
+invalid	😀😀	2
+invalid	𝒜bc	2	a letter outside the BMP
+invalid	𠀀𠀁	2	CJK extension B
+invalid	Acme\xff	2	a byte that is not UTF-8 is not text
+invalid	Acme\xc0\xaf	2
+invalid	Acme\xed\xa0\x80	2	an encoded surrogate
+invalid	Acme\n	3	a trailing newline
+invalid	Acme\r\n	3
+invalid	\nAcme	3
+invalid	Ac\nme	3
+invalid	Acme\t	3
+invalid	Ac\x00me	3
+invalid	Ac\x1bme	3
+invalid	Ac\x7fme	3
+invalid	Acme‮	3	right-to-left override
+invalid	Acme‮evil	3
+invalid	Acme‪	3
+invalid	Acme‎	3	left-to-right mark
+invalid	Acme‏	3
+invalid	Acme⁦	3	isolate
+invalid	Acme⁩	3
+invalid	Acme؜	3	Arabic letter mark
+invalid	Ac‍me	3	zero-width joiner
+invalid	Ac​me	3	zero-width space
+invalid	Ac­me	3	soft hyphen
+invalid	﻿Acme	3	a byte order mark
+invalid	Acme 	3	line separator
+invalid	Acme 	3
+invalid	Acme!	4
+invalid	Acme_Co	4
+invalid	Acme@Co	4
+invalid	Acme<b>	4
+invalid	Acme;	4
+invalid	Acme:	4
+invalid	Acme+	4
+invalid	Acme*	4
+invalid	Acme#	4
+invalid	Acme%	4
+invalid	Acme=	4
+invalid	Acme?	4
+invalid	Acme\\	4
+invalid	Acme`	4
+invalid	Acme~	4
+invalid	Acme$	4
+invalid	«Acme»	4	guillemets are not in the list
+invalid	Acme™	4
+invalid	Acme€	4
+invalid	Acme Ltd	4	a no-break space
+invalid	Acme　Ltd	4	an ideographic space
+invalid	Acme Ltd	4
+invalid	Acmé	4	a combining mark: not a letter
+invalid	Йcme	4	a decomposed letter carries a combining mark
+invalid	Acme	4	private use
+invalid	Acme²	4	a superscript digit is not a digit
+invalid	Acme–Ltd	4	an en dash is not a hyphen
+invalid	Åcme	5	ANGSTROM SIGN: a letter that NFC rewrites
+invalid	Ω Co	5	OHM SIGN
+invalid	가가	5	Hangul jamo that NFC composes
+invalid	Ⅰ Co	4	a roman numeral is not a letter
+invalid	K Co	5	KELVIN SIGN
+invalid	\x20Acme	6
+invalid	Acme\x20	6
+invalid	\x20Acme\x20	6
+invalid	\x20\x20	6	only spaces
+invalid	\x20\x20\x20	6
+invalid	Ac\x20\x20me	7
+invalid	Ac\x20\x20\x20me	7
+invalid	A\x20\x20B C	7
+invalid	12	8
+invalid	007	8
+invalid	2026	8
+invalid	00	8
+invalid	١٢٣	8	Arabic-Indic digits
+invalid	123456789	8
+invalid	บริษัท	4	Thai: the letters carry combining marks, which are refused (conservative)
+
+[email]
+valid	buyer@customer.example
+valid	Buyer.Name+tag@customer.example
+valid	a@b.cc
+valid	a%b@x.example
+valid	a_b-c@x.example
+valid	u@xn--80ak6aa92e.com
+valid	user@sub.domain.customer.example
+valid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@x.example
+valid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+valid	-a@x.example
+valid	u@x.co
+valid	1@2.co
+valid	a@x.example.com.ua
+valid	a.b.c@x.example
+valid	A@x.example
+valid	a+b+c@x.example
+valid	%@x.example
+valid	buyer@zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz.com
+valid	a@xn--e1afmkfd.xn--p1ai
+valid	first.last@fossdoc.com
+valid	a@b.cd
+invalid		1	empty
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd	1	255 characters
+invalid	a@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee	1	more than 254 characters
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	1
+invalid	buyer@customer.example\n	2	a trailing newline
+invalid	buyer@customer.example\r\n	2
+invalid	\nbuyer@customer.example	2
+invalid	buyer\n@customer.example	2
+invalid	buyer@customer.example\r	2
+invalid	buyer@customer.example\x20	2
+invalid	\x20buyer@customer.example	2
+invalid	buyer\x20x@customer.example	2
+invalid	buyer@customer.example\t	2
+invalid	buyer@customer.example\x00	2
+invalid	buy\x00er@customer.example	2
+invalid	Name\x20Surname\x20<buyer@customer.example>	2	a display name
+invalid	\x22Name\x20Surname\x22\x20<buyer@customer.example>	2
+invalid	buyer@customer.example\x20(comment)	2
+invalid	\x22a\x20b\x22@customer.example	2	a quoted local part with a space
+invalid	büyer@customer.example	2	a non-ASCII local part
+invalid	buyer@bücher.example	2	an IDN domain must be punycode
+invalid	buyer@customer.example​	2
+invalid	buyer@customer.example‮	2
+invalid	buyer@customer.example\x7f	2
+invalid	buyer@customer.example\xff	2
+invalid	<buyer@customer.example>	3	angle brackets
+invalid	Name<buyer@customer.example>	3	a display name without a space
+invalid	"buyer"@customer.example	3	a quoted local part
+invalid	"buyer@x"@customer.example	3
+invalid	buyer(comment)@customer.example	3	a comment
+invalid	buyer@customer.example(c)	3
+invalid	buyer@customer.example>	3
+invalid	<buyer@customer.example	3
+invalid	buyer	4	no @
+invalid	customer.example	4
+invalid	@customer.example	4	no local part
+invalid	buyer@	4	no domain
+invalid	@	4
+invalid	buyer@x@customer.example	4	two @
+invalid	buyer@@customer.example	4
+invalid	buyer@customer.example@	4
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@x.example	5	a local part of 65 characters
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@x.example	5
+invalid	bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb@x.example	5
+invalid	a,b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a;b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a:b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a[b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a]b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a!b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a#b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a$b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a&b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a'b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a*b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a/b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a=b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a?b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a^b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a`b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a{b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a|b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a}b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a~b@x.example	6	a character outside [A-Za-z0-9._%+-]
+invalid	a\\b@x.example	6
+invalid	.buyer@customer.example	7	a leading dot
+invalid	buyer.@customer.example	7	a trailing dot
+invalid	bu..yer@customer.example	7	a doubled dot
+invalid	.@customer.example	7
+invalid	..@customer.example	7
+invalid	a...b@customer.example	7
+invalid	a@X.example	8.1	an upper-case domain
+invalid	a@x.EXAMPLE	8.1
+invalid	a@Customer.Example	8.1
+invalid	a@x_y.example	8.1
+invalid	a@[1.2.3.4]	8.1	a domain literal
+invalid	a@x.exa%mple	8.1
+invalid	a@x,y.example	8.1
+invalid	a@x*.example	8.1
+invalid	a@b.c	8.2	a domain of 3 characters
+invalid	a@bc	8.2
+invalid	a@b	8.2
+invalid	a@..	8.2
+invalid	a@x..example	8.3	an empty label
+invalid	a@.x.example	8.3
+invalid	a@x.example.	8.3	a trailing dot
+invalid	a@localhost	8.3	one label
+invalid	a@customer	8.3
+invalid	a@-x.example	8.3
+invalid	a@x-.example	8.3
+invalid	a@x.-example	8.3
+invalid	a@x.example-	8.3
+invalid	a@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.com	8.3	a label of 64 characters
+invalid	a@x.example.com.	8.3
+invalid	a@x.123	8.4	a numeric last label
+invalid	a@127.0.0.1	8.4	an IPv4 literal
+invalid	a@1.2.3.4	8.4
+invalid	a@x.1com	8.4
+invalid	a@0x7f.0x1	8.4
+invalid	a@ab--cd.example.com	8.5	-- in positions 3 and 4 without xn--
+invalid	a@x.ab--cd	8.5
+invalid	a@x.ab--cd.com	8.5
+invalid	a@wx--abc.example	8.5
+
+[init-file]
+# ---- valid
+valid	-	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	the default name, mode 600
+valid	-	acme1.fossdoc.com.json	644	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	readable by others is fine; writable is not
+valid	-	acme1.fossdoc.com.json	640	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+valid	-	acme1.fossdoc.com.json	400	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+valid	-	acme1.fossdoc.com.json	604	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+valid	-	acme1.fossdoc.com.json	600	{"admin_email": "buyer@customer.example", "org_name": "Acme Ltd"}	the order of the keys does not matter
+valid	-	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}@@0a	a trailing newline of the file
+valid	-	acme1.fossdoc.com.json	600	{"org_name":"Acme Ltd","admin_email":"buyer@customer.example"}	compact
+valid	-	acme1.fossdoc.com.json	600	{@@0a  "org_name": "Acme Ltd",@@0a  "admin_email": "buyer@customer.example"@@0a}@@0a	pretty printed
+valid	-	acme1.fossdoc.com.json	600	{"org_name": "\u0424\u043e\u0441\u0441-\u041e\u043d", "admin_email": "buyer@customer.example"}	JSON escapes of Cyrillic
+valid	-	acme1.fossdoc.com.json	600	{"org_name": "Фосс-Он-Лайн", "admin_email": "buyer@customer.example"}	Cyrillic as UTF-8
+valid	-	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}@@pad:4031	exactly 4096 bytes
+valid	-	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}@@pad:1	a space after the object
+valid	-	x.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	another name
+valid	-	Acme-1_2.v3.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+valid	-	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	a name of 100 characters
+valid	-	0	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	a name of one character
+valid	-	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}	an address of 254 characters
+valid	-	acme1.fossdoc.com.json	600	{"org_name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "admin_email": "buyer@customer.example"}	100 characters
+# ---- 1: the file name
+invalid	1	../acme1.json	missing	-	the name is refused before any file access
+invalid	1	/etc/passwd	missing	-	the name is refused before any file access
+invalid	1	a/b.json	missing	-	the name is refused before any file access
+invalid	1	.hidden.json	missing	-	the name is refused before any file access
+invalid	1	-x.json	missing	-	the name is refused before any file access
+invalid	1	_x.json	missing	-	the name is refused before any file access
+invalid	1	x\x20y.json	missing	-	the name is refused before any file access
+invalid	1	x.json\n	missing	-	the name is refused before any file access
+invalid	1	x.json\x20	missing	-	the name is refused before any file access
+invalid	1		missing	-	the name is refused before any file access
+invalid	1	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	missing	-	the name is refused before any file access
+invalid	1	x\\y.json	missing	-	the name is refused before any file access
+invalid	1	a:b.json	missing	-	the name is refused before any file access
+invalid	1	a*b.json	missing	-	the name is refused before any file access
+invalid	1	café.json	missing	-	the name is refused before any file access
+invalid	1	..	missing	-	the name is refused before any file access
+invalid	1	.	missing	-	the name is refused before any file access
+invalid	1	x/	missing	-	the name is refused before any file access
+invalid	1	a%2fb	missing	-	the name is refused before any file access
+# ---- 2: the file must exist in the inbox as a regular file with one link
+invalid	2	acme1.fossdoc.com.json	missing	-	no such file
+invalid	2	other.json	missing	-
+invalid	2	acme1.fossdoc.com.json	dir	-	a directory
+invalid	2	acme1.fossdoc.com.json	symlink	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	a link is never followed
+invalid	2	acme1.fossdoc.com.json	hardlink	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	a second link: it could be a file outside the inbox
+invalid	2	acme1.fossdoc.com.json	fifo	-	a pipe is never opened
+# ---- 3: not group- or world-writable
+invalid	3	acme1.fossdoc.com.json	664	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+invalid	3	acme1.fossdoc.com.json	666	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+invalid	3	acme1.fossdoc.com.json	620	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+invalid	3	acme1.fossdoc.com.json	602	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+invalid	3	acme1.fossdoc.com.json	662	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+invalid	3	acme1.fossdoc.com.json	660	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+invalid	3	acme1.fossdoc.com.json	777	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+invalid	3	acme1.fossdoc.com.json	622	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+invalid	3	acme1.fossdoc.com.json	4600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	the setuid bit
+invalid	3	acme1.fossdoc.com.json	2600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	the setgid bit
+invalid	3	acme1.fossdoc.com.json	1600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	the sticky bit
+invalid	3	acme1.fossdoc.com.json	6600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	both bits and writable
+# ---- 4: 1 byte to 4 KiB
+invalid	4	acme1.fossdoc.com.json	600		empty
+invalid	4	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}@@pad:4032	4097 bytes of valid JSON
+invalid	4	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}@@pad:4935	5000 bytes
+invalid	4	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}@@pad:100000	100 KB
+invalid	4	acme1.fossdoc.com.json	600	@@pad:4097	4097 spaces
+# ---- 5: valid UTF-8
+invalid	5	acme1.fossdoc.com.json	600	{"org_name": "Acme@@ffLtd", "admin_email": "buyer@customer.example"}	a byte that is not UTF-8
+invalid	5	acme1.fossdoc.com.json	600	{"org_name": "Acme@@c0@@afLtd", "admin_email": "buyer@customer.example"}	an overlong encoding
+invalid	5	acme1.fossdoc.com.json	600	{"org_name": "Acme@@e2@@82", "admin_email": "buyer@customer.example"}	a truncated sequence
+invalid	5	acme1.fossdoc.com.json	600	{"org_name": "Acme@@ed@@a0@@80", "admin_email": "buyer@customer.example"}	an encoded surrogate
+invalid	5	acme1.fossdoc.com.json	600	@@ff@@fe{@@00"@@00o@@00	UTF-16 with a byte order mark
+invalid	5	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}@@f0@@28@@8c@@28	garbage after the object
+# ---- 6: one JSON object
+invalid	6	acme1.fossdoc.com.json	600	not json
+invalid	6	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"	truncated
+invalid	6	acme1.fossdoc.com.json	600	[]	an array
+invalid	6	acme1.fossdoc.com.json	600	["org_name", "admin_email"]
+invalid	6	acme1.fossdoc.com.json	600	"string"
+invalid	6	acme1.fossdoc.com.json	600	null
+invalid	6	acme1.fossdoc.com.json	600	123
+invalid	6	acme1.fossdoc.com.json	600	true
+invalid	6	acme1.fossdoc.com.json	600	{'org_name': 'Acme Ltd', 'admin_email': 'buyer@customer.example'}	single quotes
+invalid	6	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example",}	a trailing comma
+invalid	6	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}x	garbage after the object
+invalid	6	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	two objects
+invalid	6	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}@@0a{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}
+invalid	6	acme1.fossdoc.com.json	600	﻿{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	a UTF-8 byte order mark
+invalid	6	acme1.fossdoc.com.json	600	{"org_name": NaN, "admin_email": "buyer@customer.example"}	NaN
+invalid	6	acme1.fossdoc.com.json	600	{"org_name": Infinity, "admin_email": "buyer@customer.example"}
+invalid	6	acme1.fossdoc.com.json	600	/* c */ {"org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	a comment
+invalid	6	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd" "admin_email": "buyer@customer.example"}	a missing comma
+invalid	6	acme1.fossdoc.com.json	600	{"org_name": "Acme@@0aLtd", "admin_email": "buyer@customer.example"}	a raw newline inside a string
+invalid	6	acme1.fossdoc.com.json	600	{
+invalid	6	acme1.fossdoc.com.json	600	}
+invalid	6	acme1.fossdoc.com.json	600	@@00	a NUL byte
+# ---- 7: a duplicate key
+invalid	7	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "org_name": "Acme Two", "admin_email": "buyer@customer.example"}	org_name twice
+invalid	7	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example", "admin_email": "buyer2@customer.example"}	admin_email twice
+invalid	7	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "org\u005fname": "Acme Two", "admin_email": "buyer@customer.example"}	the same key written with an escape
+invalid	7	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "org_name": "Acme Ltd", "admin_email": "buyer@customer.example"}	twice with the same value
+invalid	7	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example", "x": {"k": 1, "k": 2}}	a duplicate key in a NESTED object is rule 7 too (checked before the unknown key x, rule 8)
+invalid	7	acme1.fossdoc.com.json	600	{"org_name": {"a": 1, "a": 2}, "admin_email": "buyer@customer.example"}	a nested duplicate is rule 7, before the type check (rule 10)
+# ---- 8: an unknown key
+invalid	8	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example", "extra": "x"}	an extra key
+invalid	8	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example", "admin_login": "buyer"}	the keys of a later slice are refused now
+invalid	8	acme1.fossdoc.com.json	600	{"Org_Name": "Acme Ltd", "admin_email": "buyer@customer.example"}	the case of a key counts
+invalid	8	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example", "": "x"}	an empty key
+invalid	8	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email ": "buyer@customer.example"}	a space in a key
+# ---- 9: a missing key
+invalid	9	acme1.fossdoc.com.json	600	{}	an empty object
+invalid	9	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd"}
+invalid	9	acme1.fossdoc.com.json	600	{"admin_email": "buyer@customer.example"}
+invalid	9	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd"}@@0a	one key and a newline
+# ---- 10: both values are strings
+invalid	10	acme1.fossdoc.com.json	600	{"org_name": 5, "admin_email": "buyer@customer.example"}
+invalid	10	acme1.fossdoc.com.json	600	{"org_name": null, "admin_email": "buyer@customer.example"}
+invalid	10	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": 5}
+invalid	10	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": ["buyer@customer.example"]}
+invalid	10	acme1.fossdoc.com.json	600	{"org_name": {"a": "Acme Ltd"}, "admin_email": "buyer@customer.example"}
+invalid	10	acme1.fossdoc.com.json	600	{"org_name": true, "admin_email": false}
+# ---- org_name.<id>: the rules of [org_name] on the value in the file
+invalid	org_name.1	acme1.fossdoc.com.json	600	{"org_name": "A", "admin_email": "buyer@customer.example"}	1 character
+invalid	org_name.1	acme1.fossdoc.com.json	600	{"org_name": "", "admin_email": "buyer@customer.example"}	empty
+invalid	org_name.1	acme1.fossdoc.com.json	600	{"org_name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "admin_email": "buyer@customer.example"}	101 characters
+invalid	org_name.2	acme1.fossdoc.com.json	600	{"org_name": "Acme \ud83d\ude00", "admin_email": "buyer@customer.example"}	a JSON surrogate pair: one character outside the BMP
+invalid	org_name.2	acme1.fossdoc.com.json	600	{"org_name": "Acme\ud800", "admin_email": "buyer@customer.example"}	a lone surrogate
+invalid	org_name.2	acme1.fossdoc.com.json	600	{"org_name": "Acme\udc00x", "admin_email": "buyer@customer.example"}	a lone low surrogate
+invalid	org_name.3	acme1.fossdoc.com.json	600	{"org_name": "Acme\n", "admin_email": "buyer@customer.example"}	a trailing newline
+invalid	org_name.3	acme1.fossdoc.com.json	600	{"org_name": "Acme\u202e", "admin_email": "buyer@customer.example"}	a bidirectional override
+invalid	org_name.3	acme1.fossdoc.com.json	600	{"org_name": "Ac\u0000me", "admin_email": "buyer@customer.example"}	a NUL character
+invalid	org_name.3	acme1.fossdoc.com.json	600	{"org_name": "Ac\tme", "admin_email": "buyer@customer.example"}	a tab
+invalid	org_name.4	acme1.fossdoc.com.json	600	{"org_name": "Acme!", "admin_email": "buyer@customer.example"}
+invalid	org_name.4	acme1.fossdoc.com.json	600	{"org_name": "Acme\u00a0Ltd", "admin_email": "buyer@customer.example"}
+invalid	org_name.4	acme1.fossdoc.com.json	600	{"org_name": "Acme_Ltd", "admin_email": "buyer@customer.example"}
+invalid	org_name.5	acme1.fossdoc.com.json	600	{"org_name": "\u212bcme", "admin_email": "buyer@customer.example"}	ANGSTROM SIGN
+invalid	org_name.5	acme1.fossdoc.com.json	600	{"org_name": "\u2126 Co", "admin_email": "buyer@customer.example"}	OHM SIGN
+invalid	org_name.6	acme1.fossdoc.com.json	600	{"org_name": " Acme", "admin_email": "buyer@customer.example"}
+invalid	org_name.6	acme1.fossdoc.com.json	600	{"org_name": "Acme ", "admin_email": "buyer@customer.example"}
+invalid	org_name.7	acme1.fossdoc.com.json	600	{"org_name": "Acme  Ltd", "admin_email": "buyer@customer.example"}
+invalid	org_name.7	acme1.fossdoc.com.json	600	{"org_name": "Acme   Ltd", "admin_email": "buyer@customer.example"}
+invalid	org_name.8	acme1.fossdoc.com.json	600	{"org_name": "12345", "admin_email": "buyer@customer.example"}
+invalid	org_name.8	acme1.fossdoc.com.json	600	{"org_name": "2026", "admin_email": "buyer@customer.example"}
+# ---- admin_email.<id>: the rules of [email] on the value in the file (the message shows the address only as a***@domain)
+invalid	admin_email.1	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": ""}	empty
+invalid	admin_email.1	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}	255 characters
+invalid	admin_email.2	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "Name Surname <buyer@customer.example>"}	a display name
+invalid	admin_email.2	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.example\n"}	a trailing newline
+invalid	admin_email.2	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": " buyer@customer.example"}
+invalid	admin_email.3	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "<buyer@customer.example>"}
+invalid	admin_email.3	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "\"buyer\"@customer.example"}	a quoted local part
+invalid	admin_email.3	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer(c)@customer.example"}
+invalid	admin_email.4	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer"}
+invalid	admin_email.4	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@x@customer.example"}
+invalid	admin_email.5	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb@customer.example"}
+invalid	admin_email.5	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb@customer.example"}
+invalid	admin_email.6	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer!x@customer.example"}
+invalid	admin_email.6	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer,x@customer.example"}
+invalid	admin_email.7	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer..x@customer.example"}
+invalid	admin_email.7	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": ".buyer@customer.example"}
+invalid	admin_email.8.1	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@Customer.example"}
+invalid	admin_email.8.1	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer.EXAMPLE"}
+invalid	admin_email.8.2	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@b.c"}
+invalid	admin_email.8.2	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@bc"}
+invalid	admin_email.8.3	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@localhost"}
+invalid	admin_email.8.3	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@customer..example"}
+invalid	admin_email.8.4	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@127.0.0.1"}
+invalid	admin_email.8.4	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@x.123"}
+invalid	admin_email.8.5	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@ab--cd.example"}
+invalid	admin_email.8.5	acme1.fossdoc.com.json	600	{"org_name": "Acme Ltd", "admin_email": "buyer@x.ab--cd"}

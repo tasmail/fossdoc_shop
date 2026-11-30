@@ -1,0 +1,355 @@
+# source: tasmail/fossdoc-infra@7840a94cd224fca9a58c7a69dfae8b76d1a7c371 prod/domain-vectors.txt (copied unchanged below this line; refresh by a PR, see tests/hosting_vectors.py)
+# The shared vector of the domain rule (docs/tenant-hosting.md, section 4 and 4.1): the ONE list of cases for scripts/tenant.sh (validate-domain, derive-names,
+# preflight-dns) and for every later check of a domain (the guard of the workflow, the text tests). The reader is scripts/tenant_vectors.py; the test is scripts/tenant_test.sh.
+#
+# A line is blank, a comment (# in the first column), a section header, or a record; fields are separated by a TAB and never trimmed. In a field the reader expands
+# \n \r \t \\ \xHH (one raw byte) \uHHHH \UHHHHHHHH; a trailing space is written \x20. An optional last field is a note and is ignored.
+#
+# [names]  `valid TAB domain` or `invalid TAB domain TAB rule`: the NUMBER of the FIRST rule of section 4 that fails (the rules are checked in the order 1 to 8).
+#   1 ASCII only [a-z0-9.-] (no upper case, whitespace, control character, trailing newline, scheme, port, path, user, %, *, _)   2 the whole name has 4 to 64 characters
+#   3 at least two labels, every label 1 to 63 characters, no hyphen at either end, no empty label   4 the last label starts with a letter (IPv4 and its odd spellings)
+#   5 a label with -- in positions 3 and 4 starts with xn--   6 a reserved platform name or a name under one (prod/reserved-domains.txt)
+#   7 the first label is the name of a service or host of the stack (mysql server web mailrelay iiop-gateway iiop-upstream edge localhost fossdoc-mysql)
+#   8 the first label has at least 5 characters (a hyphen counts, a punycode label counts with its xn--)
+# Note on the lengths: rule 2 caps the whole name at 64, so with two labels the longest first label is 62 characters (`<62>.a`); a name with a label of 63 characters is refused
+# by rule 2 (65 or more in all), and a single label of 64 characters by rule 3.
+#
+# [dns]    the presence check of 10.4 against a fake dig. Fields: verdict, domain, host, r1, r2, auth, text, [note].
+#   verdict  pass, or refuse:<code> with the code not-resolving, other-address, disagree, cannot-determine or ipv6-unexpected
+#   host     the address of the host: IPv4, or IPv4,IPv6 (documentation ranges 203.0.113.0/24, 198.51.100.0/24, 2001:db8::/32)
+#   r1 r2    what the resolvers 1.1.1.1 and 8.8.8.8 answer; auth: what the authoritative server of the zone answers. A view is items separated by ;
+#              A:addr[,addr]  AAAA:addr[,addr]  CNAME:target (the chain is written in order, before the addresses)  NXDOMAIN  NODATA (no record)  SERVFAIL  TIMEOUT
+#              (no answer at all)  NOAUTH (auth only: the NS records of the zone cannot be had)
+#   text     a text that the message must contain (the record to create, the address found), or - for none
+#   a view that shows an address that is not the host's makes the verdict other-address (or ipv6-unexpected for an AAAA when the host has no IPv6) EVEN WHEN the views also
+#   differ (10.4: "any address that is not the host's in any view"); `disagree` is for views that differ without any foreign address (a record just created).
+# The DNS_WAIT_SECONDS of the test is 0: a platform subdomain that does not resolve yet is refused at once; the polling has its own test.
+
+[names]
+# ---- valid: the platform zone and customer domains
+valid	acme1.fossdoc.com	the platform zone, a first label of 5 characters
+valid	docflow.fossdoc.com
+valid	a-b-c.fossdoc.com	5 characters, the hyphens count
+valid	abc-d.fossdoc.com	5 characters with a hyphen
+valid	12345.fossdoc.com	digits are letters of a label
+valid	1a2b3c.fossdoc.com
+valid	fossdoc.fossdoc.com	under the apex, not reserved
+valid	mysql1.fossdoc.com	near a forbidden first label
+valid	webserver.example.com	contains web and server, is neither
+valid	servers.example.com
+valid	edges.example.com
+valid	docflow.customer.example	a customer domain
+valid	docflow.customer.example.com.ua
+valid	docflow.fossdoc.com.ua	not the platform zone: fossdoc.com is reserved only as itself and under its reserved names
+valid	xfossdoc.com	the apex is reserved only as itself
+valid	abcde.co	a first label of exactly 5 characters
+valid	abcde.a	the shortest valid shape: 5 + 1 + 1
+valid	acme1.fossdoc.co.uk
+valid	acme1.sub.fossdoc.com	a deeper name under the apex is not reserved
+valid	acme1.a.fossdoc.com	a short LAST-but-one label is fine, only the first label counts
+valid	xn--a.example.com	6 characters with the punycode prefix
+valid	xn--80ak6aa92e.com	an IDN as punycode
+valid	xn--e1afmkfd.xn--p1ai	a punycode label in the last position
+valid	xn--abc.xn--def.example.com
+valid	xn---abc.example.com	starts with xn--
+valid	abcde--x.example.com	-- but not in positions 3 and 4
+valid	a--bcd.example.com	-- in positions 2 and 3
+valid	ab-c-d.example.com
+valid	xn-a--b.example.com	-- but in positions 4 and 5
+valid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.co	64 characters in all
+valid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.a	64 characters: the longest possible first label is 62
+valid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.co	63 characters in all
+valid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.fossdoc.com	64 characters under the platform zone: the longest subdomain is 52
+valid	acme1.fossdoc.com	the same name again as typed by the workflow
+# ---- rule 1: ASCII only, lower case, no whitespace or control character (the trailing newline: a regular expression with $ would accept it)
+invalid	Acme1.fossdoc.com	1	upper case is refused, not folded
+invalid	Abcde.fossdoc.com	1	upper case is refused, not folded
+invalid	acme1.Fossdoc.com	1	upper case is refused, not folded
+invalid	acme1.fossdoc.COM	1	upper case is refused, not folded
+invalid	ACME1.FOSSDOC.COM	1	upper case is refused, not folded
+invalid	aCme1.fossdoc.com	1	upper case is refused, not folded
+invalid	Xn--abc.example.com	1	upper case is refused, not folded
+invalid	acme1.fossdoc.com\n	1	a trailing newline
+invalid	acme1.fossdoc.com\r	1	a trailing carriage return
+invalid	acme1.fossdoc.com\r\n	1
+invalid	\nacme1.fossdoc.com	1	a leading newline
+invalid	acme1\n.fossdoc.com	1	a newline inside
+invalid	acme1.fossdoc.com\n\n	1
+invalid	acme1.fossdoc.com\t	1
+invalid	acme1.fossdoc.com\x00	1	a NUL byte
+invalid	acme1\x00.fossdoc.com	1
+invalid	acme1.fossdoc.com\x0b	1	a vertical tab
+invalid	acme1.fossdoc.com\x0c	1	a form feed
+invalid	acme1.fossdoc.com\x1b	1	an escape
+invalid	acme1.fossdoc.com\x7f	1	DEL
+invalid	\x20acme1.fossdoc.com	1	a leading space
+invalid	acme1.fossdoc.com\x20	1	a trailing space
+invalid	acme1\x20.fossdoc.com	1
+invalid	acme1\x20x.fossdoc.com	1
+invalid	https://acme1.fossdoc.com	1	a scheme
+invalid	http://acme1.fossdoc.com/	1
+invalid	acme1.fossdoc.com:443	1	a port
+invalid	acme1.fossdoc.com:	1
+invalid	acme1.fossdoc.com/path	1	a path
+invalid	acme1.fossdoc.com/	1
+invalid	user@acme1.fossdoc.com	1	user information
+invalid	user:pass@acme1.fossdoc.com	1
+invalid	acme1.fossdoc.com?x=1	1
+invalid	acme1.fossdoc.com#frag	1
+invalid	acme1%2efossdoc.com	1	a percent escape of the dot
+invalid	acme1.fossdoc%2ecom	1
+invalid	acme1%2Efossdoc.com	1
+invalid	acme1.fossdoc.com%00	1
+invalid	%2e%2e	1
+invalid	acme1.fossdoc.com%0a	1
+invalid	acme_1.fossdoc.com	1	an underscore
+invalid	_acme.fossdoc.com	1
+invalid	_acme-challenge.fossdoc.com	1	a name under ACME_ZONE cannot be a tenant
+invalid	acme1._acme.fossdoc.com	1
+invalid	*.fossdoc.com	1	a wildcard
+invalid	*acme1.fossdoc.com	1
+invalid	acme1.*.com	1
+invalid	*	1
+invalid	acme1\\fossdoc.com	1	a backslash
+invalid	acme1.fossdoc.com\\	1
+invalid	..\\acme1.fossdoc.com	1
+invalid	acme1,fossdoc.com	1
+invalid	acme1.fossdoc.com;	1
+invalid	acme1.fossdoc.com!	1
+invalid	acme1.fossdoc.com'	1
+invalid	acme1.fossdoc.com"	1
+invalid	acme1.fossdoc.com`	1
+invalid	acme1.fossdoc.com$	1
+invalid	acme1.fossdoc.com&	1
+invalid	acme1.fossdoc.com=	1
+invalid	acme1.fossdoc.com~	1
+invalid	acme1.fossdoc.com|	1
+invalid	acme1.fossdoc.com<	1
+invalid	(acme1).fossdoc.com	1
+invalid	[acme1.fossdoc.com]	1
+invalid	::1	1	an IPv6 literal
+invalid	[::1]	1
+invalid	2001:db8::1	1
+invalid	bücher.example.com	1	an IDN typed as Unicode must be given as punycode
+invalid	приклад.укр	1
+invalid	acme1.fossdoc.ком	1
+invalid	acme1․fossdoc.com	1	U+2024 ONE DOT LEADER
+invalid	acme1。fossdoc.com	1	U+3002 IDEOGRAPHIC FULL STOP
+invalid	acme1．fossdoc.com	1	U+FF0E FULLWIDTH FULL STOP
+invalid	ａcme1.fossdoc.com	1	a fullwidth a
+invalid	acme١.fossdoc.com	1	an Arabic-Indic digit
+invalid	acme1.foss​doc.com	1	a zero-width space
+invalid	acme1.fossdoc.com​	1
+invalid	acme1.fossdoc.com 	1	a no-break space
+invalid	acme1.fossdoc.com‮	1	a bidirectional override
+invalid	acme1.fossdoc.com😀	1	outside the BMP
+invalid	acme1.fössdoc.com	1
+invalid	acme1.fossdoc.com\xff	1	a byte that is not UTF-8
+invalid	acme1.fossdoc.com\xc0\xaf	1	an overlong encoding
+invalid	Acme1.fossdoc.com\n	1	upper case AND a newline: rule 1 either way
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.co\n	1	a valid 64-character name plus a newline: 65 characters, but rule 1 comes first
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.CO	1	65 characters and upper case: rule 1 comes first
+# ---- rule 2: the whole name has 4 to 64 characters
+invalid		2	empty
+invalid	.	2
+invalid	a	2
+invalid	ab	2
+invalid	abc	2
+invalid	a.b	2	3 characters
+invalid	1.1	2
+invalid	a.co	8	4 characters pass rule 2; the first label is short: rule 8
+invalid	a.b.c	8	5 characters: rule 2 passes, rule 8 fails
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.co	2	65 characters
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.a	2	a first label of 63 characters: 65 in all
+invalid	a.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	2	a last label of 63 characters: 65 in all
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.co	2	66 characters
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.fossdoc.com	2	65 characters under the platform zone
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.fossdoc.com	2
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com	2
+invalid	aaaaaaaaaa.aaaaaaaaaa.aaaaaaaaaa.aaaaaaaaaa.aaaaaaaaaa.aaaaaaaaaa.aaaaaaaaaa.com	2	a long name of many labels
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com	2	251 characters
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	2	a single label of 253 characters
+# ---- rule 3: at least two labels; every label 1 to 63 characters; no hyphen at either end; no empty label
+invalid	acme1	3	a single label
+invalid	localhost	3
+invalid	fossdoc-mysql	3
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	3	a single label of 64 characters: 64 in all, but one label
+invalid	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	3	a single label of 63 characters
+invalid	acme1.	3	a trailing dot
+invalid	acme1.fossdoc.com.	3	a fully qualified name
+invalid	.acme1.fossdoc.com	3	a leading dot
+invalid	.fossdoc.com	3
+invalid	acme1..fossdoc.com	3	..
+invalid	acme1...fossdoc.com	3
+invalid	acme1.fossdoc..com	3
+invalid	....	3
+invalid	-acme1.fossdoc.com	3	a hyphen at the start of a label
+invalid	acme1-.fossdoc.com	3	a hyphen at the end of a label
+invalid	acme1.-fossdoc.com	3
+invalid	acme1.fossdoc-.com	3
+invalid	acme1.fossdoc.-com	3
+invalid	acme1.fossdoc.com-	3
+invalid	acme1.fossdoc.co-m-	3
+invalid	-.fossdoc.com	3
+invalid	--.fossdoc.com	3
+invalid	-----.fossdoc.com	3
+invalid	acme1.-.com	3
+invalid	ab--.example.com	3	-- in positions 3 and 4 AND a trailing hyphen: rule 3 comes first
+# ---- rule 4: the last label starts with a letter (every IPv4 literal and its odd spellings, as fossdoc_iiop_valid_host does)
+invalid	127.0.0.1	4
+invalid	127.1	4
+invalid	1.2.3.4	4
+invalid	203.0.113.10	4
+invalid	192.168.1.1	4
+invalid	10.0.0.1	4
+invalid	255.255.255.255	4
+invalid	0.0.0.0	4
+invalid	0x7f.0.0.1	4	hexadecimal
+invalid	0x7f.1	4
+invalid	0xc0.0xa8.0x01.0x01	4
+invalid	0177.0.0.1	4	octal
+invalid	0177.0.0.01	4
+invalid	017700000001	3	a single number: one label
+invalid	2130706433	3	the decimal form of 127.0.0.1 is one label
+invalid	1.2.3.4.5	4
+invalid	ab.12	4
+invalid	acme1.123	4
+invalid	acme1.fossdoc.123	4
+invalid	acme1.fossdoc.1com	4
+invalid	acme1.fossdoc.0x7f	4
+invalid	acme1.fossdoc.9	4
+invalid	1.2.3.4.	3	a trailing dot is an empty label: rule 3
+invalid	127.0.0.1.	3
+# ---- rule 5: a label with -- in positions 3 and 4 starts with xn--
+invalid	ab--cde.example.com	5
+invalid	ab--c.example.com	5
+invalid	ab---cde.example.com	5	--- also has -- in positions 3 and 4
+invalid	wx--abcd.example.com	5
+invalid	zz--zz.example.com	5
+invalid	acme1.ab--cd.com	5	a label that is not the first
+invalid	acme1.fossdoc.ab--cd	5	the last label
+invalid	acme1.example.ab--cd.com	5
+invalid	abcde.ab--cd	5
+invalid	ax--bcde.example.com	5
+invalid	--abcde.example.com	3	a leading hyphen: rule 3
+# ---- rule 6: not the apex, and not a name under a reserved platform name (D18)
+invalid	fossdoc.com	6	the apex itself
+invalid	www.fossdoc.com	6	reserved
+invalid	shop.fossdoc.com	6	reserved
+invalid	qa.fossdoc.com	6	reserved
+invalid	staging.fossdoc.com	6	reserved
+invalid	mail.fossdoc.com	6	reserved
+invalid	docs.fossdoc.com	6	reserved
+invalid	api.fossdoc.com	6	reserved
+invalid	admin.fossdoc.com	6	reserved
+invalid	mx.fossdoc.com	6	reserved
+invalid	smtp.fossdoc.com	6	reserved
+invalid	imap.fossdoc.com	6	reserved
+invalid	git.fossdoc.com	6	reserved
+invalid	ns1.fossdoc.com	6	reserved
+invalid	ns2.fossdoc.com	6	reserved
+invalid	status.fossdoc.com	6	reserved
+invalid	x.mail.fossdoc.com	6	under a reserved name
+invalid	acme1.www.fossdoc.com	6
+invalid	acme1.qa.fossdoc.com	6
+invalid	deep.sub.api.fossdoc.com	6
+invalid	acme1.staging.fossdoc.com	6
+invalid	acme1.status.fossdoc.com	6
+invalid	acme1.ns1.fossdoc.com	6
+invalid	acme1.git.fossdoc.com	6
+invalid	acme1.shop.fossdoc.com	6
+# ---- rule 7: the first label is not the name of a service or host of the stack (docs/environments.md:65, deploy-qa.yml:98)
+invalid	mysql.example.com	7	forbidden first label
+invalid	mysql.fossdoc.com	7
+invalid	server.example.com	7	forbidden first label
+invalid	server.fossdoc.com	7
+invalid	web.example.com	7	forbidden first label; web and edge also fail rule 8, rule 7 is checked first
+invalid	web.fossdoc.com	7
+invalid	mailrelay.example.com	7	forbidden first label
+invalid	mailrelay.fossdoc.com	7
+invalid	iiop-gateway.example.com	7	forbidden first label
+invalid	iiop-gateway.fossdoc.com	7
+invalid	iiop-upstream.example.com	7	forbidden first label
+invalid	iiop-upstream.fossdoc.com	7
+invalid	edge.example.com	7	forbidden first label; web and edge also fail rule 8, rule 7 is checked first
+invalid	edge.fossdoc.com	7
+invalid	localhost.example.com	7	forbidden first label
+invalid	localhost.fossdoc.com	7
+invalid	fossdoc-mysql.example.com	7	forbidden first label
+invalid	fossdoc-mysql.fossdoc.com	7
+invalid	localhost.localdomain	7
+invalid	mysql.customer.example	7
+invalid	server.customer.example	7
+invalid	fossdoc-mysql.customer.example	7
+# ---- rule 8: the first label has at least 5 characters (C8: the first label, not the whole name and not every label)
+invalid	acme.fossdoc.com	8	4 characters
+invalid	abcd.example.com	8
+invalid	a-b.fossdoc.com	8	3 characters with a hyphen
+invalid	ab-c.fossdoc.com	8	4 characters with a hyphen
+invalid	a-b-.fossdoc.com	3	a trailing hyphen: rule 3
+invalid	1234.fossdoc.com	8	4 digits
+invalid	xn-a.example.com	8	4 characters
+invalid	ab.example.com	8	a short first label whatever the rest is
+invalid	a.bcdefghijklmnop.example.com	8
+invalid	q.fossdoc.com	8
+invalid	a.b.c.fossdoc.com	8
+invalid	docs.customer.example	8	docs is reserved only under fossdoc.com: here it is a first label of 4
+invalid	mail.customer.example	8	reserved name under another zone: not reserved, but 4 characters
+invalid	www.fossdoc.com.ua	8	not the platform zone
+invalid	ns3.fossdoc.com	8	not reserved, 3 characters
+invalid	api.example.com	8
+invalid	git.example.com	8
+invalid	shop.example.com	8
+
+[dns]
+# ---- pass
+pass	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10	A:203.0.113.10	A:203.0.113.10	-	every view gives the host address
+pass	docflow.customer.example	203.0.113.10	A:203.0.113.10	A:203.0.113.10	A:203.0.113.10	-	a customer domain
+pass	docflow.customer.example	203.0.113.10	CNAME:edge.hoster.example;A:203.0.113.10	CNAME:edge.hoster.example;A:203.0.113.10	CNAME:edge.hoster.example;A:203.0.113.10	-	a CNAME to a name that reaches the host: only the final addresses are compared
+pass	docflow.customer.example	203.0.113.10	CNAME:a.hoster.example;CNAME:b.hoster.example;A:203.0.113.10	CNAME:a.hoster.example;CNAME:b.hoster.example;A:203.0.113.10	CNAME:a.hoster.example;CNAME:b.hoster.example;A:203.0.113.10	-	a chain of two CNAMEs
+pass	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10	A:203.0.113.10	A:203.0.113.10	-	a wildcard answer (*.fossdoc.com) is indistinguishable from the record: counts
+pass	acme1.fossdoc.com	203.0.113.10,2001:db8::10	A:203.0.113.10;AAAA:2001:db8::10	A:203.0.113.10;AAAA:2001:db8::10	A:203.0.113.10;AAAA:2001:db8::10	-	the host has IPv6 and the AAAA is the host's
+pass	docflow.customer.example	203.0.113.10,2001:db8::10	CNAME:edge.hoster.example;A:203.0.113.10;AAAA:2001:db8::10	CNAME:edge.hoster.example;A:203.0.113.10;AAAA:2001:db8::10	CNAME:edge.hoster.example;A:203.0.113.10;AAAA:2001:db8::10	-	a CNAME chain with both families
+pass	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10;NODATA	A:203.0.113.10	A:203.0.113.10	-	NODATA is no extra record
+# ---- not-resolving: the message names the record to create
+refuse:not-resolving	acme1.fossdoc.com	203.0.113.10	NXDOMAIN	NXDOMAIN	NXDOMAIN	acme1.fossdoc.com. A 203.0.113.10	the name does not exist
+refuse:not-resolving	acme1.fossdoc.com	203.0.113.10	NODATA	NODATA	NODATA	acme1.fossdoc.com. A 203.0.113.10	the name exists without an A record
+refuse:not-resolving	docflow.customer.example	203.0.113.10	NXDOMAIN	NXDOMAIN	NXDOMAIN	docflow.customer.example. A 203.0.113.10	a customer domain: the record the customer must create
+refuse:not-resolving	acme1.fossdoc.com	203.0.113.10,2001:db8::10	NXDOMAIN	NXDOMAIN	NXDOMAIN	acme1.fossdoc.com. A 203.0.113.10	the host has IPv6: both records are named (A)
+refuse:not-resolving	acme1.fossdoc.com	203.0.113.10,2001:db8::10	NXDOMAIN	NXDOMAIN	NXDOMAIN	acme1.fossdoc.com. AAAA 2001:db8::10	the host has IPv6: both records are named (AAAA)
+refuse:not-resolving	acme1.fossdoc.com	203.0.113.10,2001:db8::10	A:203.0.113.10	A:203.0.113.10	A:203.0.113.10	acme1.fossdoc.com. AAAA 2001:db8::10	the A is right, the AAAA the host needs is missing
+refuse:not-resolving	docflow.customer.example	203.0.113.10	CNAME:gone.hoster.example;NXDOMAIN	CNAME:gone.hoster.example;NXDOMAIN	CNAME:gone.hoster.example;NXDOMAIN	docflow.customer.example. A 203.0.113.10	a CNAME that ends nowhere
+# ---- other-address
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	A:203.0.113.77	A:203.0.113.77	A:203.0.113.77	203.0.113.77	another address in every view
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10,203.0.113.77	A:203.0.113.10,203.0.113.77	A:203.0.113.10,203.0.113.77	203.0.113.77	the host address PLUS another
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	A:127.0.0.1	A:127.0.0.1	A:127.0.0.1	127.0.0.1	a loopback address
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	A:10.0.0.5	A:10.0.0.5	A:10.0.0.5	10.0.0.5	a private address
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	A:192.168.1.1	A:192.168.1.1	A:192.168.1.1	192.168.1.1	a private address
+refuse:other-address	docflow.customer.example	203.0.113.10	CNAME:x.hoster.example;A:198.51.100.99	CNAME:x.hoster.example;A:198.51.100.99	CNAME:x.hoster.example;A:198.51.100.99	198.51.100.99	a CNAME chain that ends at another address
+refuse:other-address	acme1.fossdoc.com	203.0.113.10,2001:db8::10	A:203.0.113.10;AAAA:2001:db8::99	A:203.0.113.10;AAAA:2001:db8::99	A:203.0.113.10;AAAA:2001:db8::99	2001:db8::99	the AAAA is another address while the host has IPv6
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	A:203.0.113.77	A:203.0.113.77	A:203.0.113.77	203.0.113.77	a wildcard record that points at another host: the exact record must be created, never this
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	A:203.0.113.77	TIMEOUT	A:203.0.113.77	203.0.113.77	a view that failed does not turn a fault into a pass
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10	A:203.0.113.77	A:203.0.113.10	203.0.113.77	ONE view has another address and the views also disagree: 10.4 refuses any address that is not the host's in any view, at once (not a case to poll for)
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10,203.0.113.77	A:203.0.113.10	A:203.0.113.10	203.0.113.77	ONE view has the host address plus another one
+refuse:other-address	acme1.fossdoc.com	203.0.113.10	NXDOMAIN	A:203.0.113.77	NXDOMAIN	203.0.113.77	one resolver has another address, the others have no record: the other address decides
+refuse:other-address	acme1.fossdoc.com	203.0.113.10,2001:db8::10	A:203.0.113.10;AAAA:2001:db8::10	A:203.0.113.10;AAAA:2001:db8::10	A:203.0.113.10;AAAA:2001:db8::11	2001:db8::11	the AAAA of one view is not the host's (the host has IPv6)
+# ---- ipv6-unexpected: an AAAA record while the host has no IPv6 address
+refuse:ipv6-unexpected	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10;AAAA:2001:db8::5	A:203.0.113.10;AAAA:2001:db8::5	A:203.0.113.10;AAAA:2001:db8::5	2001:db8::5	the A is right, an AAAA exists
+refuse:ipv6-unexpected	acme1.fossdoc.com	203.0.113.10	AAAA:2001:db8::5	AAAA:2001:db8::5	AAAA:2001:db8::5	2001:db8::5	an AAAA without any A: the wrong address is reported before the missing one
+refuse:ipv6-unexpected	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10;AAAA:2001:db8::5	A:203.0.113.10	A:203.0.113.10	2001:db8::5	an AAAA in ONE view only while the host has no IPv6: refused at once
+refuse:ipv6-unexpected	docflow.customer.example	203.0.113.10	CNAME:v6.hoster.example;A:203.0.113.10;AAAA:2001:db8::5	CNAME:v6.hoster.example;A:203.0.113.10;AAAA:2001:db8::5	CNAME:v6.hoster.example;A:203.0.113.10;AAAA:2001:db8::5	2001:db8::5	through a CNAME
+# ---- disagree: the views differ
+refuse:disagree	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10	NXDOMAIN	A:203.0.113.10	resolver 8.8.8.8	one resolver has the record and the other does not
+refuse:disagree	acme1.fossdoc.com	203.0.113.10	NODATA	A:203.0.113.10	A:203.0.113.10	-	one resolver has no A record, the others have the host's
+refuse:disagree	acme1.fossdoc.com	203.0.113.10,2001:db8::10	A:203.0.113.10;AAAA:2001:db8::10	A:203.0.113.10	A:203.0.113.10;AAAA:2001:db8::10	-	the host has IPv6 and one resolver has no AAAA yet: no foreign address, only a difference
+refuse:disagree	acme1.fossdoc.com	203.0.113.10	NXDOMAIN	NXDOMAIN	A:203.0.113.10	authoritative	only the authoritative server has it (a negative answer is cached)
+refuse:disagree	docflow.customer.example	203.0.113.10	A:203.0.113.10	NXDOMAIN	A:203.0.113.10	retry later	a customer domain is asked once: retry later
+# ---- cannot-determine: SERVFAIL, a timeout, no authoritative answer
+refuse:cannot-determine	acme1.fossdoc.com	203.0.113.10	SERVFAIL	A:203.0.113.10	A:203.0.113.10	-	a resolver answers SERVFAIL
+refuse:cannot-determine	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10	TIMEOUT	A:203.0.113.10	-	a resolver times out
+refuse:cannot-determine	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10	A:203.0.113.10	TIMEOUT	-	the authoritative server times out
+refuse:cannot-determine	acme1.fossdoc.com	203.0.113.10	A:203.0.113.10	A:203.0.113.10	NOAUTH	-	the authoritative servers of the zone cannot be found
+refuse:cannot-determine	acme1.fossdoc.com	203.0.113.10	TIMEOUT	TIMEOUT	TIMEOUT	-	no view answered
+refuse:cannot-determine	acme1.fossdoc.com	203.0.113.10	SERVFAIL	SERVFAIL	SERVFAIL	-	SERVFAIL everywhere
+refuse:cannot-determine	acme1.fossdoc.com	203.0.113.10	TIMEOUT	NXDOMAIN	NXDOMAIN	-	a failed view is never read as no record
+refuse:cannot-determine	acme1.fossdoc.com	203.0.113.10,2001:db8::10	A:203.0.113.10;AAAA:2001:db8::10	TIMEOUT	A:203.0.113.10;AAAA:2001:db8::10	-	the host has IPv6: the answering views agree, one resolver is down
