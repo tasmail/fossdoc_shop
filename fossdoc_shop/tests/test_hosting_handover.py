@@ -384,6 +384,35 @@ class TestChooseName(HostedCase):
 
 
 class TestChooseNameMethod(HostedCase):
+	@staticmethod
+	def drop_portal_user(customer):
+		frappe.db.delete("Portal User", {"parent": customer})
+		frappe.get_doc("User", ADMIN).remove_roles("Customer")
+		frappe.db.commit()
+
+	def test_a_real_portal_user_of_the_customer_picks_a_name_and_a_user_of_no_customer_cannot(self):
+		order = self.make_order()
+		frappe.db.set_value(
+			"Hosted Domain", "tsth-acme", {"account": OTHER, "expires_at": state.now() + timedelta(minutes=9)}
+		)
+		self.pay(order)
+		# a portal user of the Customer: the role Customer and a row of the portal users of the Customer
+		frappe.get_doc("User", ADMIN).add_roles("Customer")
+		customer = frappe.get_doc("Customer", self.customer)
+		customer.append("portal_users", {"user": ADMIN})
+		customer.save(ignore_permissions=True)
+		self.addCleanup(self.drop_portal_user, customer.name)
+		frappe.db.commit()
+
+		frappe.set_user(OTHER)  # no contact: not the customer's user
+		with self.assertRaises(frappe.PermissionError):
+			api.choose_name(order, "tsth-second")
+		frappe.set_user(ADMIN)  # the real permission rule of the portal pages, nothing patched
+		answer = api.choose_name(order, "tsth-second", lang="en")
+
+		self.assertEqual(answer, {"subdomain": "tsth-second"})
+		self.assertEqual(self.hosting_state(order), "paid")
+
 	def test_a_user_who_may_read_the_order_picks_a_name_and_the_page_gets_the_answer(self):
 		order = self.make_order()
 		frappe.db.set_value(
@@ -417,6 +446,43 @@ class TestChooseNameMethod(HostedCase):
 			api.choose_name(order, "tsth-held", lang="en")
 
 		self.assertIn("not available", frappe.local.message_log[-1]["message"])
+
+
+class TestFlaggedFailures(HostedCase):
+	def test_an_error_while_taking_the_name_flags_the_order_for_the_owner_and_is_not_retried(self):
+		order = self.make_order()
+
+		with unittest_patch(handover, "take_name", RuntimeError(f"db {ADMIN}")):
+			self.pay(order)
+
+		self.assertEqual(self.hosting_state(order), "failed")
+		self.assertEqual(frappe.db.get_value("Sales Order", order, cart.NOTE), "name_error")
+		self.assertEqual(self.jobs("handover.handover"), [])
+		self.assertEqual(handover.handover(order), "skipped")  # the job does not pick a `failed` order
+		logs = json.dumps(frappe.get_all("Error Log", fields=["error", "method"]), default=str)
+		self.assertNotIn(ADMIN, logs)
+
+	def test_the_owner_asking_again_starts_the_attempts_from_zero(self):
+		order = self.make_order()
+		self.pay(order)
+		frappe.db.set_value("Sales Order", order, {cart.STATE: "failed", cart.ATTEMPT: 2})
+		frappe.db.commit()
+
+		self.assertTrue(handover.requeue(order))
+
+		self.assertEqual(frappe.db.get_value("Sales Order", order, cart.ATTEMPT), 0)
+
+	def test_a_lost_name_is_flagged_for_the_owner_at_once(self):
+		from fossdoc_shop.hosting import desk
+
+		order = self.make_order()
+		frappe.db.set_value(
+			"Hosted Domain", "tsth-acme", {"account": OTHER, "expires_at": state.now() + timedelta(minutes=9)}
+		)
+		frappe.db.commit()
+		self.pay(order)
+
+		self.assertEqual(desk.orders()["groups"]["name_lost"][0]["attention"], "name_lost")
 
 
 class TestRaces(FakeMixin, HostedCase):
@@ -660,3 +726,68 @@ class TestFakeTransport(FakeMixin, HostedCase):
 		self.assertEqual(handover.handover(order), "handed_over")
 
 		self.assertEqual(frappe.db.get_value("Sales Order", order, cart.NOTE), "transport_fallback")
+
+
+class TestLostNameLetter(HostedCase):
+	"""The letter of the payment must not promise a server when the name was lost (plan 3.3: choose another one)."""
+
+	def paid_letter(self, order, lang):
+		from fossdoc_shop import overrides
+
+		sent = []
+		request = frappe.get_doc(
+			{
+				"doctype": "Payment Request",
+				"name": "PAY-X",
+				"reference_doctype": "Sales Order",
+				"reference_name": order,
+				"email_to": ADMIN,
+				"currency": "USD",
+				"grand_total": 3,
+			}
+		)
+		frappe.db.set_value("Sales Order", order, "language", lang)
+		with (
+			patch.object(overrides.PaymentRequest.__mro__[1], "set_as_paid", lambda self: "pe"),
+			patch("fossdoc_shop.overrides.issue_license", lambda *a, **k: None),
+			patch.object(frappe, "sendmail", lambda **kw: sent.append(kw)),
+			patch.object(frappe, "attach_print", lambda *a, **k: {"fname": "x.pdf", "fcontent": b""}),
+		):
+			request.set_as_paid()
+		return sent
+
+	def lose(self, order_name="tsth-acme"):
+		frappe.db.set_value(
+			"Hosted Domain", order_name, {"account": OTHER, "expires_at": state.now() + timedelta(minutes=9)}
+		)
+		frappe.db.commit()
+
+	def test_a_lost_name_gets_a_letter_that_asks_for_another_name_in_each_language_and_once(self):
+		texts = {
+			"uk": "Обрана вами адреса більше недоступна",
+			"ru": "Выбранный вами адрес больше недоступен",
+			"en": "The address you chose is no longer available",
+		}
+		for lang, expected in texts.items():
+			with self.subTest(lang):
+				order = self.make_order(f"tsth-{lang}")
+				self.lose(f"tsth-{lang}")
+
+				sent = self.paid_letter(order, lang)
+
+				self.assertEqual(self.hosting_state(order), "name_lost")
+				self.assertEqual(len(sent), 1)
+				self.assertIn(expected, sent[0]["message"])
+				self.assertNotIn("is being prepared", sent[0]["message"])
+				self.assertNotIn("готується", sent[0]["message"])
+				self.assertIn(order, sent[0]["message"])  # the link to the order page
+				self.assertEqual(sent[0]["recipients"], [ADMIN])
+
+	def test_a_name_that_is_ours_keeps_the_text_that_the_server_is_being_prepared(self):
+		order = self.make_order()
+
+		sent = self.paid_letter(order, "en")
+
+		self.assertEqual(self.hosting_state(order), "paid")
+		self.assertIn("Your server is being prepared", sent[0]["message"])
+		self.assertNotIn("no longer available", sent[0]["message"])

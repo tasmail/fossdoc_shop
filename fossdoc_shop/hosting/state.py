@@ -75,6 +75,10 @@ def claim(order: str, at: datetime | None = None) -> int | None:
 	runner might still report is old. Returns the attempt number of the claim, None when another runner has the order.
 	Committed at once, so that the other runner (another connection) sees it."""
 	at = at or now()
+	# The order of the SET list matters: MariaDB applies the assignments from left to right and a later one sees the
+	# value that an earlier one wrote. `hosting_attempt` is computed first, while `hosting_state` still holds the state
+	# that the order was found in (`handing_over` means a dead lease); after `hosting_state = 'handing_over'` the test
+	# would be true for every claim and the attempt would grow on each one.
 	frappe.db.sql(
 		f"""UPDATE `{ORDER}` SET
 			hosting_attempt = IF(hosting_state = 'handing_over', IFNULL(hosting_attempt, 0) + 1, IFNULL(hosting_attempt, 0)),

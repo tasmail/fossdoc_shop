@@ -182,10 +182,10 @@ class PaymentRequest(_payment_request_class()):
 			paid_at = _utcnow()
 			result = super().set_as_paid()
 			issue_license(self, paid_at)
+			# before the letter: whether the name is still ours decides what the letter promises (a lost name is asked
+			# for again); the transport itself runs later, in a job
+			start_handover(self, paid_at)
 			send_payment_letter(self)
-			start_handover(
-				self, paid_at
-			)  # last: the licence and the letter are done, the transport runs in a job
 			return result
 		finally:
 			frappe.set_user(user)

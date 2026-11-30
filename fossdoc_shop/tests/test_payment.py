@@ -95,7 +95,9 @@ class TestPaymentMail(FrappeTestCase):
 		)
 
 	def test_a_migration_keeps_the_edits_of_a_manager_and_refresh_puts_the_texts_back(self):
-		edited = "{# fossdoc_shop fossdoc-licence fossdoc-i18n fossdoc-hosting #}<p>edited</p>"
+		edited = (
+			"{# fossdoc_shop fossdoc-licence fossdoc-i18n fossdoc-hosting fossdoc-namelost #}<p>edited</p>"
+		)
 		frappe.db.set_value("Notification", PAYMENT_NOTIFICATION, "message", edited)
 
 		ensure_payment_mail()

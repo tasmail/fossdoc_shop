@@ -68,7 +68,13 @@ def _on_paid(order: str, payment: str | None, paid_at) -> None:
 	if not state.move(order, "paid", ("",), values={cart.PAID_AT: paid_at, cart.ATTEMPT: 0}):
 		state.comment(order, f"Second payment booked ({payment or 'a Payment Request'}).")
 		return
-	if take_name(order):
+	try:
+		ours = take_name(order)
+	except Exception as error:  # noqa: BLE001 - the state of the name is not known: flagged for the owner, not retried
+		log("The name of the paid server could not be taken", order, error)
+		state.move(order, "failed", ("paid",), values={cart.NOTE: "name_error"})
+		return
+	if ours:
 		enqueue_handover(order)
 		return
 	state.move(order, "name_lost", ("paid",))
@@ -273,7 +279,8 @@ def mark(order: str, result: str, reason: str | None = None, attempt: int | None
 
 def requeue(order: str) -> bool:
 	"""The owner sends a `failed` or `unknown` order through the hand-over again."""
-	moved = state.move(order, "paid", ("failed", "unknown"), values={cart.NOTE: None})
+	# the attempts start again: the first clean error after the owner's request must not end in `failed` at once
+	moved = state.move(order, "paid", ("failed", "unknown"), values={cart.NOTE: None, cart.ATTEMPT: 0})
 	if moved:
 		state.comment(order, "Hosting: hand-over requested again by the owner")
 		enqueue_handover(order)

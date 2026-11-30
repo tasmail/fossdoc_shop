@@ -16,6 +16,9 @@ from fossdoc_shop.hosting import validate
 DEPLOY = "deploy"  # a new name: the init file and the licence
 UPDATE_LICENCE = "update-licence"  # an order of a name that is already deployed: the licence only
 INBOX = "/srv/fossdoc/inbox"
+STAGING = (
+	"fd-incoming"  # a directory of the owner on the host (mode 0700) where the files wait until they are 600
+)
 FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")  # TH:315
 HOST_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,99}")
 MAX_LICENCE = 64 * 1024
@@ -24,8 +27,9 @@ HASH_LENGTH = 12
 
 # the instruction for the owner: scp creates files of mode 644 and the host wants 600 in a directory of mode 0700
 FILE_MODE_NOTE = (
-	"Copy the files into the inbox of the host. A copy with scp creates files of mode 644: on the host make both "
-	f"files mode 600 (chmod 600) and keep the inbox directory {INBOX} at mode 0700."
+	"Copy the files into the inbox of the host. A copy with scp creates files of mode 644 and the init file holds an "
+	f"e-mail address, so the commands below copy into a directory of mode 0700 first, make both files mode 600 "
+	f"(chmod 600) there, and only then move them into the inbox {INBOX}, which must stay at mode 0700."
 )
 
 
@@ -84,10 +88,13 @@ class Package:
 	def commands(self) -> list[str]:
 		"""The lines for the owner's shell; the names were checked against FILE_NAME, so they need no quoting."""
 		host = self.host if HOST_NAME.fullmatch(self.host or "") else "<host>"
-		names = list(self.files())
+		names = " ".join(self.files())
+		# scp makes files of mode 644 and the init file holds an e-mail: they are copied into a directory of mode 0700 of
+		# the owner's own, made 600 there and only then moved into the inbox
 		return [
-			f"scp {' '.join(names)} {host}:{INBOX}/",
-			f"ssh {host} 'cd {INBOX} && chmod 600 {' '.join(names)} && chmod 0700 {INBOX}'",
+			f"ssh {host} 'mkdir -p -m 0700 {STAGING}'",
+			f"scp {names} {host}:{STAGING}/",
+			f"ssh {host} 'cd {STAGING} && chmod 600 {names} && mv {names} {INBOX}/ && cd .. && rmdir {STAGING} && chmod 0700 {INBOX}'",
 			"gh workflow run deploy-tenant.yml "
 			+ " ".join(f"-f {key}={value}" for key, value in self.inputs().items()),
 		]
@@ -148,9 +155,10 @@ def build_package(
 	)
 
 
-def build(order: str, host: str = "") -> Package:
+def build(order: str, host: str = "", issue: bool = True) -> Package:
 	"""The package of the Sales Order from its stored values, the frozen administrator e-mail and the licence file
-	that the payment attached (the file is made now when the payment could not make it, from the stored payment time)."""
+	that the payment attached (with `issue` the file is made now when the payment could not make it, from the stored
+	payment time; a read-only caller, such as a page that is fetched with GET, passes `issue=False`)."""
 	import frappe
 
 	from fossdoc_shop import licensing
@@ -171,7 +179,7 @@ def build(order: str, host: str = "") -> Package:
 		raise PackageError("name_state")
 	new_name = domain.first_order == order
 	file = licensing.issued_file(order)
-	if not file:
+	if not file and issue:
 		file = licensing.issue_for_order(order, paid_at=row[cart.PAID_AT])
 	if not file:
 		raise PackageError("licence")

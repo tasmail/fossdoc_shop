@@ -21,6 +21,9 @@ PAYMENT_NOTIFICATION = f"{SUBJECT_MARK} отримано"
 MAIL_MARK = "fossdoc_shop"
 LICENCE_MARK = "fossdoc-licence"  # in the letter of a payment since it carries the licence
 TOPUP_MARK = "fossdoc-topup"  # in the letter of a calculation since it knows a quote of extra seats
+NAMELOST_MARK = (
+	"fossdoc-namelost"  # in the letter of a payment since it asks for another name when the name was lost
+)
 HOSTING_MARK = "fossdoc-hosting"  # in the letter of a payment since it knows the order of a rented server
 HRYVNIA_MARK = "fossdoc-i18n"  # in the letters since they are translated (they replace the earlier ones once)
 
@@ -132,7 +135,7 @@ def ensure_payment_mail(overwrite: bool = False):
 		else None
 	)
 	legacy = message is not None and any(
-		mark not in message for mark in (LICENCE_MARK, HRYVNIA_MARK, HOSTING_MARK)
+		mark not in message for mark in (LICENCE_MARK, HRYVNIA_MARK, HOSTING_MARK, NAMELOST_MARK)
 	)
 	overwrite = overwrite or legacy
 	ensure_letter_head(overwrite)

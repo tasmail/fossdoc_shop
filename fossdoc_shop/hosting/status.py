@@ -37,11 +37,15 @@ def valid_until(order: str):
 	"""The end of the licence of the order (the date the server works until), None when it has none."""
 	from fossdoc_shop import licensing
 
-	file = licensing.issued_file(order)
-	if not file:
+	try:
+		file = licensing.issued_file(order)
+		if not file:
+			return None
+		content = frappe.get_doc("File", file).get_content()
+		return licensing.expiry_of(content.encode("utf-8") if isinstance(content, str) else content)
+	except Exception:  # noqa: BLE001 - a file that cannot be read must not break the page of the order: no end date
+		frappe.log_error(title="The licence of the order could not be read", message=order)
 		return None
-	content = frappe.get_doc("File", file).get_content()
-	return licensing.expiry_of(content.encode("utf-8") if isinstance(content, str) else content)
 
 
 def block(doc) -> dict | None:

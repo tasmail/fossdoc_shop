@@ -156,10 +156,14 @@ class TestWhatIsNeverShown(unittest.TestCase):
 
 	def test_the_commands_copy_set_the_modes_and_name_the_workflow(self):
 		made = build()
-		scp, ssh, workflow = made.commands()
+		mkdir, scp, ssh, workflow = made.commands()
 
+		# the files wait in a directory of mode 0700 until they are 600: scp alone would leave the e-mail at mode 644
+		self.assertIn("mkdir -p -m 0700 fd-incoming", mkdir)
 		self.assertTrue(scp.startswith("scp ") and made.licence_name in scp and made.init_name in scp)
-		self.assertIn("chmod 600", ssh)
+		self.assertIn(":fd-incoming/", scp)
+		self.assertNotIn("/srv/fossdoc/inbox", scp)
+		self.assertLess(ssh.index("chmod 600"), ssh.index("mv "))
 		self.assertIn("chmod 0700 /srv/fossdoc/inbox", ssh)
 		self.assertIn("-f action=deploy", workflow)
 		self.assertIn("-f subdomain=acme-docs", workflow)

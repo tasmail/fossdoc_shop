@@ -92,6 +92,16 @@ class TestCustomerBlock(HostedCase):
 		self.pay(lost)
 		self.assertTrue(status.block(self.load(lost))["choose"])
 
+	def test_a_licence_file_that_cannot_be_read_gives_no_end_date_and_does_not_break_the_page(self):
+		order = self.make_order()
+		self.pay(order)
+		handover.handover(order)
+		handover.mark(order, "done")
+		with patch("fossdoc_shop.licensing.issued_file", side_effect=RuntimeError("disk")):
+			block = status.block(self.load(order))
+
+		self.assertEqual((block["kind"], block["valid_until"]), ("active", None))
+
 	def test_an_order_that_is_not_a_rented_server_has_no_block(self):
 		purchase = self.make_order("tsth-buy", items=(("FD-SEAT", 2),))
 		frappe.db.set_value("Sales Order", purchase, cart.STATE, "done")
@@ -225,10 +235,25 @@ class TestDesk(HostedCase):
 		self.assertEqual(json.loads(data["init_text"]), {"org_name": "Acme", "admin_email": ADMIN})
 		self.assertEqual(data["inputs"]["host"], "node1")
 		self.assertIn("chmod 600", data["file_mode_note"])
-		self.assertEqual(len(data["commands"]), 3)
+		self.assertEqual(len(data["commands"]), 4)
 		self.assertFalse(data["account_has_signed_in"])
 		frappe.db.set_value("User", ADMIN, "last_login", frappe.utils.now())
 		self.assertTrue(desk.get_package(order)["account_has_signed_in"])
+
+	def test_the_page_reads_and_does_not_make_a_licence(self):
+		from fossdoc_shop import licensing
+
+		order = self.make_order()
+		self.pay(order)
+		licensing.license_key = lambda: ""  # the payment could not make it
+		handover.handover(order)
+		licensing.license_key = lambda: self.key  # a GET now must still not make one
+		before = frappe.db.count("File", {"attached_to_name": order})
+
+		with self.assertRaises(frappe.ValidationError):
+			desk.get_package(order)
+
+		self.assertEqual(frappe.db.count("File", {"attached_to_name": order}), before)
 
 	def test_a_file_is_downloaded_by_its_name_and_a_foreign_name_is_not_found(self):
 		order = self.make_order()
@@ -428,7 +453,9 @@ class TestFreeze(HostedCase):
 		self.assertEqual([doc.get(f) for f in (*cart.FIELDS, *cart.CONTROL_FIELDS)], [None] * 11)
 		self.assertLessEqual(frappe.db.get_value("Hosted Domain", "tsth-cart", "expires_at"), state.now())
 
-	def test_the_payment_request_hook_calls_the_hand_over_last_with_the_time_of_the_payment(self):
+	def test_the_payment_request_hook_calls_the_hand_over_before_the_letter_with_the_time_of_the_payment(
+		self,
+	):
 		order = []
 		paid = overrides.PaymentRequest.__new__(overrides.PaymentRequest)
 		with (
@@ -447,9 +474,9 @@ class TestFreeze(HostedCase):
 
 		self.assertEqual(result, "pe")
 		self.assertEqual(
-			[o if isinstance(o, str) else o[0] for o in order], ["booked", "licence", "letter", "handover"]
+			[o if isinstance(o, str) else o[0] for o in order], ["booked", "licence", "handover", "letter"]
 		)
-		self.assertEqual(order[1][1], order[3][1])  # the same moment goes to the licence and to the hand-over
+		self.assertEqual(order[1][1], order[2][1])  # the same moment goes to the licence and to the hand-over
 		self.assertIsNotNone(order[1][1])
 
 

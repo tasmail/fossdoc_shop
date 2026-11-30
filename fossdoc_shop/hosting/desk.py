@@ -37,8 +37,8 @@ def attention(row, at, limit_hours: int) -> str | None:
 	paid_at = row.get(cart.PAID_AT)
 	if status == "done":
 		return "ready_mail" if row.get(cart.READY_STATE) == "failed" else None
-	if status in ("failed", "unknown", "refused"):
-		return status
+	if status in ("failed", "unknown", "refused", "name_lost"):
+		return status  # at once: the money is taken and the customer waits for the owner's help or his own choice
 	if row.get(cart.NOTE) in ("transport_fallback", "launch_unknown"):
 		return row.get(cart.NOTE)
 	if paid_at is None:
@@ -93,7 +93,9 @@ def orders() -> dict:
 
 def built(order: str) -> package.Package:
 	try:
-		return package.build(order, store.settings()["host"])
+		return package.build(
+			order, store.settings()["host"], issue=False
+		)  # read-only: no licence is made by a page
 	except package.PackageError as error:
 		frappe.throw(_("The package cannot be made: {0}").format(error.code), frappe.ValidationError)
 
