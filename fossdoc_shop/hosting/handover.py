@@ -185,6 +185,14 @@ def _handover(order: str, attempt: int, config: dict) -> str:
 		made = package.build(order, config["host"])
 	except package.PackageError as error:
 		frappe.db.rollback()
+		if error.code == "licence":
+			# the order cannot get a licence (it is not a rental the generator takes): retrying changes nothing, so the
+			# owner sees it at once, not after the attempts
+			result = finish(order, attempt, UNKNOWN, "licence")
+			from fossdoc_shop.hosting import automatic
+
+			automatic.notify_review(order, "licence")
+			return result
 		result = release(order, attempt, error.code, config)
 		frappe.db.commit()
 		return result

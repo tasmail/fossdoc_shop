@@ -245,6 +245,12 @@ def spec_from_lines(lines: list[dict], owner: str, version: str, rental: Rental 
 	return Spec(owner=owner, users=users, version=version, ecp_users=ecp_users, tags=tags)
 
 
+def foreign_rental_codes(codes) -> list[str]:
+	"""The item codes of an order of a rented server that the licence cannot take: the order may hold the rental item and
+	the neutral lines (databases, services) and nothing else. Empty when the order can get its licence."""
+	return [c for c in codes if c != RENT_SEAT and not c.startswith(NEUTRAL_PREFIXES)]
+
+
 def _rental_from_lines(lines: list[dict], owner: str, version: str, rental: Rental) -> Spec | None:
 	"""A rental order is the rental item and the neutral lines (databases, services); anything else goes to a manager:
 	a seat (FD-SEAT), a module (FD-MOD-*), the digital signature (FD-ECP-*: a rental licence has no users of it) and

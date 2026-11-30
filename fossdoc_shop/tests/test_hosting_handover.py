@@ -203,27 +203,30 @@ class TestManualHandover(HostedCase):
 		expected = paid_at.replace(microsecond=0) + licensing.relativedelta(months=2)
 		self.assertEqual(end, expected)
 
-	def test_a_missing_licence_is_a_clear_failure_that_the_job_tries_again_and_then_hands_to_the_owner(self):
+	def test_a_missing_licence_is_for_the_owner_at_once_and_is_not_retried(self):
 		from fossdoc_shop import licensing
 
 		licensing.license_key = lambda: ""
 		order = self.paid()
 
-		self.assertEqual(handover.handover(order), "released")
+		self.assertEqual(handover.handover(order), "unknown")
+
 		self.assertEqual(
 			self.row(order, cart.STATE, cart.ATTEMPT, cart.NOTE),
-			{"hosting_state": "paid", "hosting_attempt": 1, "hosting_note": "licence"},
+			{"hosting_state": "unknown", "hosting_attempt": 0, "hosting_note": "licence"},
 		)
-		self.assertEqual(handover.handover(order), "released")
-		self.assertEqual(handover.handover(order), "failed")  # three attempts in the settings
-
-		self.assertEqual(self.row(order, cart.STATE, cart.ATTEMPT).hosting_state, "failed")
+		self.assertEqual(handover.handover(order), "skipped")  # nothing waits for the attempts to be used up
 		self.assertEqual(self.domain("tsth-acme")["status"], "ordered")  # nothing was shown to the owner
+		licensing.license_key = lambda: self.key
+		self.assertTrue(handover.requeue(order))  # the owner mends the key and sends it again
+		self.assertEqual(handover.handover(order), "handed_over")
 
 	def test_an_order_with_a_licensed_line_besides_the_rental_goes_to_the_owner_without_a_licence(self):
+		self.configure(enabled=0)  # the checkout refuses such an order; this one slipped in before the check
 		order = self.paid(items=((RENTAL, 3), ("FD-SEAT", 2)))
+		self.configure(enabled=1)
 
-		self.assertEqual(handover.handover(order), "released")
+		self.assertEqual(handover.handover(order), "unknown")
 		self.assertEqual(frappe.db.get_value("Sales Order", order, cart.NOTE), "licence")
 
 	def test_the_owner_marks_the_server_done_and_a_late_failed_never_overwrites_it(self):
