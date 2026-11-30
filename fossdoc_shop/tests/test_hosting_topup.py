@@ -96,6 +96,46 @@ class TestServersOfAnAccount(TopupCase):
 		self.assertIsNone(servers.owned("tsth-held", ADMIN))
 
 
+class TestAccountsAreCompared(TopupCase):
+	def test_the_account_is_compared_the_same_way_in_the_list_and_in_the_check_whatever_the_case(self):
+		self.deployed("tsth-acme")
+		frappe.db.set_value("Hosted Domain", "tsth-acme", "account", ADMIN.upper())
+		frappe.db.commit()
+
+		self.assertEqual([r["subdomain"] for r in servers.rows_of(ADMIN)], ["tsth-acme"])
+		self.assertEqual([r["subdomain"] for r in servers.rows_of(f"  {ADMIN}  ")], ["tsth-acme"])
+		self.assertIsNotNone(servers.owned("tsth-acme", ADMIN))
+		self.assertIsNotNone(servers.owned("tsth-acme", ADMIN.upper()))
+		frappe.db.set_value("Hosted Domain", "tsth-acme", "account", ADMIN)
+		frappe.db.commit()
+		self.assertEqual([r["subdomain"] for r in servers.rows_of(ADMIN.upper())], ["tsth-acme"])
+		self.assertIsNotNone(servers.owned("tsth-acme", ADMIN.upper()))
+		self.assertIsNone(servers.owned("tsth-acme", OTHER.upper()))
+		self.assertEqual(servers.rows_of(OTHER.upper()), [])
+
+
+class TestBackfill(TopupCase):
+	def test_servers_from_before_get_their_seats_and_end_once_and_the_list_then_reads_no_file(self):
+		self.deployed("tsth-old", seats=6)
+		frappe.db.set_value("Hosted Domain", "tsth-old", {"seats": 0, "valid_until": None})
+		frappe.db.commit()
+
+		from fossdoc_shop.patches import backfill_server_seats
+
+		backfill_server_seats.execute()
+
+		row = self.server("tsth-old")
+		self.assertEqual(row["seats"], 6)
+		self.assertIsNotNone(row["valid_until"])
+		with (
+			patch.object(status, "valid_until", side_effect=AssertionError("a licence file was read")),
+			patch.object(servers, "seats_of", side_effect=AssertionError("an order was summed")),
+		):
+			(listed,) = servers.rows_of(ADMIN)
+		self.assertEqual(listed["seats"], 6)
+		self.assertEqual(servers.backfill(), 0)  # a second run changes nothing
+
+
 class TestTheEndpoints(TopupCase):
 	def setUp(self):
 		super().setUp()
@@ -259,6 +299,96 @@ class TestTheOrder(TopupCase):
 		self.assertEqual(self.row(order, cart.SUBDOMAIN)[cart.SUBDOMAIN], "tsth-fresh2")
 		with self.assertRaises(frappe.ValidationError):
 			self.make_order("tsth-nope", reserve=False)  # a name that is not reserved for the account
+
+
+class TestSendAgain(TopupCase):
+	"""Review: the owner's "again" of a new licence that was never sent must pass what the payment passed."""
+
+	def blocked_by_another(self):
+		self.deployed("tsth-acme")
+		first = self.topup(seats=5)
+		self.pay(first)
+		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", None)
+		second = self.topup(seats=6)
+		self.pay(first)  # (a repeated payment changes nothing)
+		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", first)
+		frappe.db.set_value("Sales Order", second, {cart.STATE: "failed", cart.NOTE: "topup_in_flight"})
+		frappe.db.commit()
+		return first, second
+
+	def test_a_licence_that_lost_the_place_is_not_sent_while_another_is_on_its_way(self):
+		use_language(self, "en")
+		first, second = self.blocked_by_another()
+
+		self.assertFalse(handover.requeue(second))
+		self.assertEqual(self.hosting_state(second), "failed")
+		self.assertEqual(self.server()["topup_order"], first)  # the place was not taken from the first
+		frappe.set_user("Administrator")
+		with self.assertRaises(frappe.ValidationError) as caught:
+			desk.requeue(second)
+		self.assertIn("on its way", str(caught.exception))
+		self.assertEqual(self.server()["topup_order"], first)
+
+	def test_when_the_other_one_is_done_the_same_order_goes_out_and_holds_the_place(self):
+		first, second = self.blocked_by_another()
+		frappe.db.set_value("Sales Order", first, cart.STATE, "done")
+		servers.release_topup(first)
+		frappe.db.commit()
+
+		self.assertTrue(handover.requeue(second))
+
+		self.assertEqual(self.hosting_state(second), "paid")
+		self.assertEqual(self.server()["topup_order"], second)
+
+	def test_a_licence_for_a_server_that_is_gone_is_not_sent(self):
+		order = self.deployed("tsth-acme")
+		new = self.topup()
+		self.pay(new)
+		handover.set_instance(order, "removed")
+		frappe.db.set_value("Sales Order", new, {cart.STATE: "failed", cart.NOTE: "x"})
+		servers.release_topup(new)
+		frappe.db.commit()
+
+		self.assertFalse(handover.requeue(new))
+		self.assertEqual(handover.requeue_problem(new), "server_state")
+		self.assertIsNone(self.server()["topup_order"])
+		frappe.set_user("Administrator")
+		with self.assertRaises(frappe.ValidationError):
+			desk.requeue(new)
+
+	def test_a_licence_of_another_account_is_not_sent_and_a_new_server_is_as_before(self):
+		self.deployed("tsth-acme")
+		new = self.topup()
+		frappe.db.set_value("Sales Order", new, {cart.STATE: "failed", "contact_email": OTHER})
+		frappe.db.commit()
+		self.assertEqual(handover.requeue_problem(new), "server_state")
+
+		fresh = self.make_order("tsth-fresh3")
+		self.pay(fresh)
+		handover.handover(fresh)
+		handover.mark(fresh, "failed", "x")
+		self.assertIsNone(handover.requeue_problem(fresh))
+		self.assertTrue(handover.requeue(fresh))
+
+	def test_a_check_that_finds_the_order_not_failed_claims_nothing(self):
+		self.deployed("tsth-acme")
+		order = self.topup()
+		frappe.db.commit()
+
+		self.assertFalse(handover.requeue(order))  # not failed and not unknown
+		self.assertIsNone(self.server()["topup_order"])
+
+	def test_a_licence_that_was_never_sent_and_failed_for_its_own_reason_goes_out_again_and_keeps_its_place(
+		self,
+	):
+		self.deployed("tsth-acme")
+		order = self.topup()
+		self.pay(order)
+		frappe.db.set_value("Sales Order", order, {cart.STATE: "failed", cart.NOTE: "http_403"})
+		frappe.db.commit()
+
+		self.assertTrue(handover.requeue(order))
+		self.assertEqual(self.server()["topup_order"], order)
 
 
 class TestThePayment(TopupCase):

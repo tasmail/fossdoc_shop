@@ -338,15 +338,56 @@ def mark(order: str, result: str, reason: str | None = None, attempt: int | None
 	return apply_result(order, result, attempt, by_owner=True, reason=reason)
 
 
-def requeue(order: str) -> bool:
-	"""The owner sends a `failed` or `unknown` order through the hand-over again."""
-	# the attempts start again: the first clean error after the owner's request must not end in `failed` at once
+def requeue_problem(order: str, claim: bool = False) -> str | None:
+	"""Why the order cannot be sent again (a word), None when it can. A new licence of a server that exists was paid for
+	a server of the account: before it goes out it must pass what it passed at the payment (the server is the account's,
+	is one that the host accepts and no other new licence is on its way), and one that was sent is never sent again."""
 	row = frappe.db.get_value(
-		"Sales Order", order, [cart.SUBDOMAIN, cart.DISPATCHES, cart.RUN_ID], as_dict=True
+		"Sales Order",
+		order,
+		[cart.SUBDOMAIN, cart.ACTION, cart.DISPATCHES, "contact_email"],
+		as_dict=True,
 	)
-	first = frappe.db.get_value(store.DOCTYPE, row[cart.SUBDOMAIN], "first_order") if row else None
-	if row and first and first != order and int(row[cart.DISPATCHES] or 0) > 0:
-		return False  # an update of a licence that was sent is never sent again: the top-up makes a new order
+	if not row:
+		return "order"
+	first = (
+		frappe.db.get_value(store.DOCTYPE, row[cart.SUBDOMAIN], "first_order")
+		if row[cart.SUBDOMAIN]
+		else None
+	)
+	if row[cart.ACTION] != cart.UPDATE_LICENCE and not (first and first != order):
+		return None
+	if int(row[cart.DISPATCHES] or 0) > 0:
+		return "update_sent"  # an update of a licence that was sent is never sent again: the top-up makes a new order
+	server = servers.owned(row[cart.SUBDOMAIN], row["contact_email"])
+	if not server or servers.base_state(server) not in servers.ACCEPTS:
+		return "server_state"
+	if claim:
+		free = servers.claim_topup(order, row[cart.SUBDOMAIN])
+	else:
+		free = servers.place_is_free(order, row[cart.SUBDOMAIN])
+	return None if free else "topup_in_flight"
+
+
+REQUEUE_TEXTS = {
+	"update_sent": "This new licence was sent to the host before: it is never sent again. The customer orders it again.",
+	"server_state": "The server is not the customer's, or it is removed or still being made: the licence cannot be sent.",
+	"topup_in_flight": "Another new licence of this server is on its way: wait until it is done or refused.",
+	"order": "No such order.",
+}
+
+
+def requeue(order: str) -> bool:
+	"""The owner sends a `failed` or `unknown` order through the hand-over again. False when it cannot go (see
+	`requeue_problem`); the place of a new licence is claimed here, so two cannot be on the way for one server."""
+	if frappe.db.get_value("Sales Order", order, cart.STATE) not in ("failed", "unknown"):
+		return False
+	subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
+	held = bool(subdomain) and frappe.db.get_value(store.DOCTYPE, subdomain, "topup_order") == order
+	if requeue_problem(order, claim=True):
+		return False
+	row = frappe.db.get_value("Sales Order", order, [cart.RUN_ID], as_dict=True)
+	# the attempts start again: the first clean error after the owner's request must not end in `failed` at once
 	# the run of the last send is forgotten (it is kept at GitHub for the owner); the same order goes out again
 	moved = state.move(
 		order,
@@ -367,6 +408,8 @@ def requeue(order: str) -> bool:
 	if moved:
 		state.comment(order, "Hosting: hand-over requested again by the owner")
 		enqueue_handover(order)
+	elif not held:
+		servers.release_topup(order)  # the place was claimed for an order that did not move
 	return moved
 
 

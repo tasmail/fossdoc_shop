@@ -147,6 +147,21 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
     the host sends the buyer nothing, so after the run succeeded the shop sets the seats and the end on the server and sends the
     customer one short mail "Ліцензію оновлено". A licence that was sent is never sent again. The two links in the price and cart
     pages call these two methods from the front end of the site.
+  - The front-end contract of the price and cart pages (the front end is not in this app):
+    - `fossdoc_shop.hosting.api.my_servers` (GET, logged-in) answers `{"enabled": bool, "servers": [{"subdomain", "address", "seats",
+      "valid_until", "state", "can_change"}]}`; `state` is one of `active`, `suspended`, `removed`, `creating`, `updating`;
+      `can_change` is False while the server is being made, removed or has a new licence on its way. Show the two links only when the
+      list is not empty: "new server" and "change an existing one" (the list of the servers with `can_change`).
+    - New server: the name and firm step as before, `save_cart_fields` (it also sets `hosting_action = deploy` on the cart).
+    - Existing server: first ONE rental line in the cart with the quantity = the NEW TOTAL of seats, then `save_cart_topup(subdomain)`.
+      It answers `{"subdomain", "cart": true}`; `cart: false` means the cart has no rental line yet: add it (or go to the calculator)
+      and call the method again. The page "Мої сервери" sends the customer to the calculator with `?server=<subdomain>` for a change of
+      that server and with `?server=new` for one more server; the calculator keeps the word and calls the method above.
+    - `hosting_action = update-licence` and the name of the server stay on the cart until the next call of `save_cart_fields` (new
+      server) or `save_cart_topup` (another server): the LAST call wins and the order that is made from the cart is what the cart
+      holds. A front end that lets the customer switch between "new" and "existing" must call the matching method at every switch
+      (the cart of an order that was placed is never reused: the next cart starts empty). A cart whose rental line is removed holds
+      no hosting values when it is ordered again (the order drops them).
   - The order page shows the address, the state in the customer's words and the end of the licence; a lost or refused name gets a form
     (`hosting.api.choose_name`).
 

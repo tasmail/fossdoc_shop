@@ -17,13 +17,22 @@ ACCEPTS = (ACTIVE, SUSPENDED)
 COLUMNS = ["name", "org_name", "account", "status", "first_order", "seats", "valid_until", "topup_order"]
 
 
+def normal(account) -> str:
+	"""The one way an account is compared: e-mail addresses are not case sensitive for the shop (the SQL does it so)."""
+	return (account or "").strip().lower() if isinstance(account, str) else ""
+
+
 def owned(subdomain: str, account: str):
 	"""The server `subdomain` when it is a server of `account` (a name that was ordered and is the account's), else None.
 	Nothing else about a name of another account is told."""
-	if not account or not isinstance(subdomain, str) or not subdomain:
+	if not normal(account) or not isinstance(subdomain, str) or not subdomain:
 		return None
 	row = frappe.db.get_value(store.DOCTYPE, subdomain, COLUMNS, as_dict=True)
-	if not row or row.account != account or row.status not in (reservation.ORDERED, reservation.TOMBSTONE):
+	if (
+		not row
+		or normal(row.account) != normal(account)
+		or row.status not in (reservation.ORDERED, reservation.TOMBSTONE)
+	):
 		return None
 	return row
 
@@ -80,14 +89,13 @@ def licence_end(order: str):
 
 def rows_of(account: str) -> list:
 	"""The servers of the account, the newest first; each with the facts the page shows."""
-	if not account:
+	if not normal(account):
 		return []
-	found = frappe.get_all(
-		store.DOCTYPE,
-		filters={"account": account, "status": ["in", [reservation.ORDERED, reservation.TOMBSTONE]]},
-		fields=COLUMNS,
-		order_by="creation desc",
-		limit_page_length=200,
+	found = frappe.db.sql(
+		"SELECT " + ", ".join(f"`{c}`" for c in COLUMNS) + " FROM `tabHosted Domain`"
+		" WHERE LOWER(TRIM(account)) = %s AND status IN %s ORDER BY creation DESC LIMIT 200",
+		(normal(account), (reservation.ORDERED, reservation.TOMBSTONE)),
+		as_dict=True,
 	)
 	servers = []
 	for row in found:
@@ -107,6 +115,32 @@ def rows_of(account: str) -> list:
 
 
 # --- what a finished order writes to the server -------------------------------------------------------------------
+
+
+def backfill() -> int:
+	"""The servers made before M5b have no seats and no end in their row: they are read from the first order once, here (the
+	patch), so the page never parses a licence file. Returns how many were written."""
+	count = 0
+	for row in frappe.get_all(
+		store.DOCTYPE,
+		filters={
+			"status": ["in", [reservation.ORDERED, reservation.TOMBSTONE]],
+			"first_order": ["is", "set"],
+		},
+		fields=["name", "first_order", "seats", "valid_until"],
+		limit_page_length=0,
+	):
+		if row.seats and row.valid_until:
+			continue
+		values = {}
+		if not row.seats:
+			values["seats"] = seats_of(row.first_order)
+		if not row.valid_until and (end := licence_end(row.first_order)):
+			values["valid_until"] = end
+		if values:
+			frappe.db.set_value(store.DOCTYPE, row.name, values, update_modified=False)
+			count += 1
+	return count
 
 
 def record_done(order: str) -> None:
@@ -133,6 +167,11 @@ def claim_topup(order: str, subdomain: str) -> bool:
 		(order, subdomain, order),
 	)
 	return state.changed() == 1 or frappe.db.get_value(store.DOCTYPE, subdomain, "topup_order") == order
+
+
+def place_is_free(order: str, subdomain: str) -> bool:
+	"""Whether the order could hold the one place for a new licence of the server (nothing is claimed)."""
+	return frappe.db.get_value(store.DOCTYPE, subdomain, "topup_order") in (None, "", order)
 
 
 def release_topup(order: str) -> None:
