@@ -7,40 +7,93 @@ from fossdoc_shop.hosting import validate as v
 from fossdoc_shop.tests import hosting_vectors as vectors
 
 
+def pinned(test, path, pin):
+	"""The copy of a host file is the one that the pin names and says where it came from (the sync check)."""
+	test.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), pin.read_text().split()[0])
+	test.assertTrue(path.read_text(encoding="utf-8").startswith(vectors.SOURCE_HEADER))
+
+
 class TestVectorFiles(unittest.TestCase):
-	def test_the_temporary_file_says_it_is_temporary_and_every_line_cites_a_rule(self):
-		text = vectors.TEMPORARY.read_text(encoding="utf-8")
-		self.assertTrue(text.startswith("# TEMPORARY vector file"))
-		rows = vectors.read_names(vectors.TEMPORARY)
+	def test_the_supplement_says_it_is_not_the_source_and_every_line_cites_a_rule(self):
+		text = vectors.SHOP.read_text(encoding="utf-8")
+		self.assertTrue(text.startswith("# Shop supplement to the host vector. NOT the source of truth."))
+		rows = vectors.read_names(vectors.SHOP)
 		self.assertGreater(len(rows), 80)
 		for number, _domain, _rule, comment in rows:
 			self.assertRegex(comment, r"^# section 4 rule \d", f"line {number} has no rule comment")
 
-	def test_the_temporary_file_passes_the_checks_and_cites_the_rule_each_line_expects(self):
-		vectors.check_file(self, vectors.TEMPORARY, cited=True)
+	def test_the_supplement_passes_the_checks_and_cites_the_rule_each_line_expects(self):
+		vectors.check_file(self, vectors.SHOP, cited=True)
 
-	def test_every_reserved_and_forbidden_name_has_a_line(self):
-		domains = {d for _n, d, _r, _c in vectors.read_names(vectors.TEMPORARY)}
-		for name in v.RESERVED_NAMES + v.FORBIDDEN_FIRST_LABELS:
-			self.assertIn(f"{name}.fossdoc.com", domains)
+	def test_the_host_domain_file_is_pinned_and_every_line_agrees_with_the_validator(self):
+		pinned(self, vectors.HOST, vectors.HOST_PIN)
+		rows = vectors.check_file(self, vectors.HOST)
+		self.assertGreater(len(rows), 200)
 
-	def test_the_host_file_when_it_exists_is_pinned_and_agrees_with_the_validator_and_the_temporary_file(
-		self,
-	):
-		if not vectors.HOST.exists():
-			self.skipTest(
-				"prod/domain-vectors.txt of fossdoc-infra is not copied here yet (temporary vectors)"
-			)
-		pin = vectors.HOST_PIN.read_text().split()[0]
-		self.assertEqual(hashlib.sha256(vectors.HOST.read_bytes()).hexdigest(), pin)
-		self.assertTrue(
-			vectors.HOST.read_text(encoding="utf-8").startswith("# source: tasmail/fossdoc-infra@")
-		)
-		host = vectors.check_file(self, vectors.HOST)
-		by_domain = {d: r for _n, d, r, _c in host}
-		for number, domain, rule, _comment in vectors.read_names(vectors.TEMPORARY):
-			if domain in by_domain:
-				self.assertEqual(by_domain[domain], rule, f"temporary line {number} differs from the host")
+	def test_the_supplement_agrees_with_the_host_file_on_every_domain_they_share(self):
+		host = {d: r for _n, d, r, _c in vectors.read_names(vectors.HOST)}
+		shared = 0
+		for number, domain, rule, _comment in vectors.read_names(vectors.SHOP):
+			if domain in host:
+				shared += 1
+				self.assertEqual(host[domain], rule, f"supplement line {number} differs from the host")
+		self.assertGreater(shared, 0)
+
+	def test_every_reserved_and_forbidden_name_has_a_line_in_the_host_file(self):
+		host = {d: r for _n, d, r, _c in vectors.read_names(vectors.HOST)}
+		for name in v.RESERVED_NAMES:
+			self.assertEqual(host.get(f"{name}.fossdoc.com"), 6, name)
+		for name in v.FORBIDDEN_FIRST_LABELS:
+			self.assertIn(host.get(f"{name}.fossdoc.com", host.get(f"{name}.example.com")), (7, 8), name)
+			self.assertIn(7, {r for d, r in host.items() if d.split(".")[0] == name}, name)
+
+	def test_the_host_init_file_is_pinned(self):
+		pinned(self, vectors.HOST_INIT, vectors.HOST_INIT_PIN)
+
+	def test_every_subdomain_line_of_the_host_init_file(self):
+		rows = vectors.read_section(vectors.HOST_INIT, "subdomain")
+		self.assertGreater(len(rows), 50)
+		for number, value, rule, _comment in rows:
+			expected = int(rule) if rule is not None else None
+			self.assertEqual(v.subdomain_rule(value), expected, f"[subdomain] line {number}: {value!r}")
+		self.assertEqual({int(r) for _n, _v, r, _c in rows if r}, {0, 1, 2, 3, 5, 6, 7, 8})
+
+	def test_every_org_name_line_of_the_host_init_file_as_typed(self):
+		rows = vectors.read_section(vectors.HOST_INIT, "org_name")
+		self.assertGreater(len(rows), 80)
+		for number, value, rule, _comment in rows:
+			expected = int(rule) if rule is not None else None
+			self.assertEqual(v.org_name_rule(value), expected, f"[org_name] line {number}: {value!r}")
+		self.assertEqual({int(r) for _n, _v, r, _c in rows if r}, set(range(1, 9)))
+
+	def test_what_the_shop_normalises_is_the_only_difference_from_the_host_org_name_lines(self):
+		# the host checks the value as it is sent; the shop first turns typographic apostrophes and quotes into the ones
+		# of the set, composes to NFC and shows the customer the result, so a line may pass after the shop's step
+		changed = []
+		for number, value, rule, _comment in vectors.read_section(vectors.HOST_INIT, "org_name"):
+			after = v.org_name_rule(v.normalise_org_name(value))
+			if after != (int(rule) if rule is not None else None):
+				changed.append(number)
+				self.assertNotEqual(v.normalise_org_name(value), value, f"[org_name] line {number}")
+		self.assertTrue(changed)  # the grave accent, the guillemets and the decomposed letters
+
+	def test_every_email_line_of_the_host_init_file(self):
+		rows = vectors.read_section(vectors.HOST_INIT, "email")
+		self.assertGreater(len(rows), 100)
+		for number, value, rule, _comment in rows:
+			self.assertEqual(v.admin_email_rule(value), rule, f"[email] line {number}: {value!r}")
+			self.assertEqual(v.admin_email_valid(value), rule is None)
+		ids = {r for _n, _v, r, _c in rows if r}
+		self.assertEqual(ids, {"1", "2", "3", "4", "5", "6", "7", "8.1", "8.2", "8.3", "8.4", "8.5"})
+
+	def test_the_reader_expands_the_escapes_of_the_host_reader(self):
+		self.assertEqual(vectors.expand("a\\n\\r\\t\\\\b"), "a\n\r\t\\b")
+		self.assertEqual(vectors.expand("\\x20\\u00e9\\U0001f600"), " \u00e9\U0001f600")
+		self.assertEqual(vectors.expand("\\xc3\\xa9"), "\u00e9")  # raw bytes that are UTF-8 together
+		self.assertEqual(vectors.expand("\\xff"), "\udcff")  # a raw byte that is not: a lone surrogate
+		for bad in ("\\z", "\\ud800", "\\x1"):
+			with self.assertRaises(ValueError):
+				vectors.expand(bad)
 
 
 class TestSubdomain(unittest.TestCase):
@@ -210,9 +263,12 @@ class TestAdminEmail(unittest.TestCase):
 	def test_length_limits_64_and_254(self):
 		self.assertTrue(v.admin_email_valid("a" * 64 + "@" + "b" * 50 + ".example"))
 		self.assertFalse(v.admin_email_valid("a" * 65 + "@customer.example"))
-		# the domain has at most 64 characters (rule 2), so 129 is the longest address that can pass
-		self.assertTrue(v.admin_email_valid("a" * 64 + "@" + "b" * 56 + ".example"))
-		self.assertFalse(v.admin_email_valid("a" * 64 + "@" + "b" * 57 + ".example"))
+		# the domain of an address is not held to the 64 of rule 2 (4.2, point 5): only 4 characters and the 254 of the
+		# whole address limit it, so the host accepts 64 + 1 + 129 characters here
+		self.assertTrue(v.admin_email_valid("a" * 64 + "@" + "b" * 57 + ".example"))
+		self.assertTrue(v.admin_email_valid("a" * 64 + "@" + ".".join(["b" * 60] * 3) + ".com"))
+		self.assertEqual(v.admin_email_rule("a@b.c"), "8.2")  # 3 characters
+		self.assertIsNone(v.admin_email_rule("a@b.cd"))  # 4
 		self.assertFalse(v.admin_email_valid("a" * 250 + "@b.cd"))  # 256 characters
 		self.assertFalse(v.admin_email_valid("a" * 249 + "@b.cd"))  # 255 characters
 

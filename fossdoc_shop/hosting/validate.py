@@ -50,19 +50,29 @@ _CHARS = re.compile(r"[a-z0-9.\-]*")  # rule 1; fullmatch, so a trailing newline
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")  # rule 3; the length is checked apart
 
 
-def domain_rule(domain: str) -> int | None:
-	"""The number of the FIRST rule of section 4 that the domain breaks (1 to 8), None when it is valid."""
-	if not isinstance(domain, str) or not _CHARS.fullmatch(domain):
+def _syntax_rule(value: str, length_ok) -> int | None:
+	"""Rules 1 to 5 of section 4 in order. The length rule is a parameter: a tenant domain has 4 to 64 characters, the
+	domain of an e-mail address only a minimum of 4 (24.7, tenant-hosting.md 4.2 point 5)."""
+	if not isinstance(value, str) or not _CHARS.fullmatch(value):
 		return 1
-	if not MIN_DOMAIN <= len(domain) <= MAX_DOMAIN:
+	if not length_ok(len(value)):
 		return 2
-	labels = domain.split(".")
+	labels = value.split(".")
 	if len(labels) < 2 or any(not 1 <= len(x) <= MAX_LABEL or not _LABEL.fullmatch(x) for x in labels):
 		return 3
 	if not labels[-1][0].isalpha():
 		return 4
 	if any(x[2:4] == "--" and not x.startswith("xn--") for x in labels):
 		return 5
+	return None
+
+
+def domain_rule(domain: str) -> int | None:
+	"""The number of the FIRST rule of section 4 that the domain breaks (1 to 8), None when it is valid."""
+	rule = _syntax_rule(domain, lambda n: MIN_DOMAIN <= n <= MAX_DOMAIN)
+	if rule is not None:
+		return rule
+	labels = domain.split(".")
 	if domain == PLATFORM_ZONE or any(
 		domain == f"{name}.{PLATFORM_ZONE}" or domain.endswith(f".{name}.{PLATFORM_ZONE}")
 		for name in RESERVED_NAMES
@@ -78,11 +88,11 @@ def domain_rule(domain: str) -> int | None:
 def subdomain_rule(name: str) -> int | None:
 	"""The first rule that the tenant name (the first label of `<name>.fossdoc.com`) breaks, None when valid.
 
-	`NOT_ONE_LABEL` (0) when the value holds a dot: the input is one label.
+	`NOT_ONE_LABEL` (0) when the value is empty or holds a dot: the input is one label.
 	"""
 	if not isinstance(name, str):
 		return 1
-	if "." in name:
+	if name == "" or "." in name:
 		return NOT_ONE_LABEL
 	return domain_rule(f"{name}.{PLATFORM_ZONE}")
 
@@ -117,40 +127,86 @@ def normalise_org_name(value: str) -> str:
 	return unicodedata.normalize("NFC", value).translate(_ORG_TABLE)
 
 
-def org_name_problem(value: str) -> str | None:
-	"""The reason a NORMALISED organisation name is refused (one of the ORG_* words), None when it is valid."""
-	if not isinstance(value, str) or unicodedata.normalize("NFC", value) != value:
-		return ORG_CHARACTERS
-	if any(ord(c) > 0xFFFF for c in value):
-		return ORG_BMP
+def org_name_rule(value: str) -> int | None:
+	"""The number of the FIRST rule of 24.7 that a NORMALISED organisation name breaks, None when it is valid. The
+	numbers and their order are those of `[org_name]` of prod/init-vectors.txt: 1 length 2 to 100, 2 the Basic
+	Multilingual Plane (no lone surrogate), 3 no control, format or bidirectional control character, 4 letters, digits
+	and the allowed marks, 5 NFC, 6 no leading or trailing space, 7 no double space, 8 not only digits."""
+	if not isinstance(value, str):
+		return 4
 	if not ORG_MIN <= len(value) <= ORG_MAX:
-		return ORG_LENGTH
+		return 1
+	if any(0xD800 <= ord(c) <= 0xDFFF or ord(c) > 0xFFFF for c in value):
+		return 2
+	if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in value):
+		return 3
 	for c in value:
 		category = unicodedata.category(c)
 		if not (category.startswith("L") or category == "Nd" or c in ORG_PUNCTUATION):
-			return ORG_CHARACTERS
-	if value != value.strip(" ") or "  " in value:
-		return ORG_SPACES
+			return 4
+	if unicodedata.normalize("NFC", value) != value:
+		return 5
+	if value[0] == " " or value[-1] == " ":
+		return 6
+	if "  " in value:
+		return 7
 	if all(unicodedata.category(c) == "Nd" for c in value):
-		return ORG_DIGITS
+		return 8
 	return None
+
+
+_ORG_REASON = {
+	1: ORG_LENGTH,
+	2: ORG_BMP,
+	3: ORG_CHARACTERS,
+	4: ORG_CHARACTERS,
+	5: ORG_CHARACTERS,
+	6: ORG_SPACES,
+	7: ORG_SPACES,
+	8: ORG_DIGITS,
+}
+
+
+def org_name_problem(value: str) -> str | None:
+	"""The reason a NORMALISED organisation name is refused (one of the ORG_* words), None when it is valid."""
+	rule = org_name_rule(value)
+	return None if rule is None else _ORG_REASON[rule]
 
 
 # admin_email (24.7)
 EMAIL_MAX = 254
 EMAIL_LOCAL_MAX = 64
+EMAIL_DOMAIN_MIN = 4
 _LOCAL = re.compile(r"[A-Za-z0-9._%+-]+")
 
 
-def admin_email_valid(value: str) -> bool:
-	"""ONE address `local@domain`: at most 254 characters, the local part 1 to 64 of `[A-Za-z0-9._%+-]` without a
-	leading, trailing or doubled dot, the domain by rules 1 to 5 of section 4. No display name, no brackets."""
-	if not isinstance(value, str) or len(value) > EMAIL_MAX or value.count("@") != 1:
-		return False
+def admin_email_rule(value: str) -> str | None:
+	"""The id of the FIRST rule of 24.7 that an address breaks, None when it is valid. The ids and their order are
+	those of `[email]` of prod/init-vectors.txt: 1 length 1 to 254, 2 printable ASCII without a space, 3 no display
+	name, brackets, quotes or comment, 4 exactly one `@` with both parts, 5 local part at most 64, 6 local part only
+	`[A-Za-z0-9._%+-]`, 7 no leading, trailing or doubled dot in it, 8.1 to 8.5 the domain by rules 1 to 5 of section 4
+	with a minimum of 4 characters and no upper bound of 64 (only the 254 of the whole address limits it)."""
+	if not isinstance(value, str) or not 1 <= len(value) <= EMAIL_MAX:
+		return "1"
+	if any(not 0x21 <= ord(c) <= 0x7E for c in value):
+		return "2"
+	if any(c in '<>"()' for c in value):
+		return "3"
+	if value.count("@") != 1:
+		return "4"
 	local, domain = value.split("@")
-	if not 1 <= len(local) <= EMAIL_LOCAL_MAX or not _LOCAL.fullmatch(local):
-		return False
+	if not local or not domain:
+		return "4"
+	if len(local) > EMAIL_LOCAL_MAX:
+		return "5"
+	if not _LOCAL.fullmatch(local):
+		return "6"
 	if local.startswith(".") or local.endswith(".") or ".." in local:
-		return False
-	rule = domain_rule(domain)
-	return rule is None or rule > 5
+		return "7"
+	rule = _syntax_rule(domain, lambda n: n >= EMAIL_DOMAIN_MIN)
+	return None if rule is None else f"8.{rule}"
+
+
+def admin_email_valid(value: str) -> bool:
+	"""ONE address `local@domain` (see `admin_email_rule`): no display name, no brackets, no quoted local part."""
+	return admin_email_rule(value) is None

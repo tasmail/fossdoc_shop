@@ -1,14 +1,13 @@
-# TEMPORARY vector file. NOT the source of truth.
+# Shop supplement to the host vector. NOT the source of truth.
 #
-# The single source is prod/domain-vectors.txt of tasmail/fossdoc-infra (tenant-hosting.md, 4.1), which does not
-# exist yet (plan R1). Until it is copied here as host-domain-vectors.txt with its pinned sha256 in
-# host-domain-vectors.txt.sha256, this file stands in for it. Every line was written from the rules of
-# tenant-hosting.md section 4 only and cites the rule it tests; nothing about the hosting behaviour is invented.
-# When the host file is present, tests/test_hosting_validate.py runs the validator on it too and fails on any
-# difference, and fails if this file disagrees with it on a domain they share. Then delete this file.
+# The source is prod/domain-vectors.txt of tasmail/fossdoc-infra (tenant-hosting.md, 4.1), copied unchanged as
+# host-domain-vectors.txt with its pinned sha256 in host-domain-vectors.txt.sha256 (a source header on its first line).
+# This file keeps the shop's own cases that the host file does not have (URLs and mail-like values, a rule on every
+# edge, a name under a reserved name) and cites the rule of section 4 that each line tests. tests/test_hosting_validate.py
+# runs the validator on both files and fails when this file disagrees with the host file on a domain they share.
 #
-# Format as in 4.1: TAB-separated; "valid<TAB>domain" or "invalid<TAB>domain<TAB>first failing rule";
-# \n \r \t \x00 in a domain are expanded by the reader. A "# section 4 rule N" comment governs the lines below it.
+# Format as in 4.1: TAB-separated; "valid<TAB>domain" or "invalid<TAB>domain<TAB>first failing rule"; the escapes of the host
+# reader (\n \r \t \\ \xHH) are expanded. A "# section 4 rule N" comment governs the lines below it.
 [names]
 # section 4 rule 1 (and 4.1 valid names): plain valid names, platform zone and customer domain
 valid	abcde.fossdoc.com
@@ -32,7 +31,7 @@ invalid	ab_cde.fossdoc.com	1
 invalid	*.fossdoc.com	1
 invalid	abcde\t.fossdoc.com	1
 invalid	abcde\x00.fossdoc.com	1
-invalid	abcde\z.fossdoc.com	1
+invalid	abcde\\z.fossdoc.com	1
 # section 4 rule 1: ASCII only, an IDN name must be given in punycode
 invalid	абвгд.fossdoc.com	1
 valid	xn--80ak6aa92e.fossdoc.com
