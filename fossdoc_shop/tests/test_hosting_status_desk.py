@@ -8,8 +8,8 @@ from unittest.mock import patch
 import frappe
 
 from fossdoc_shop import overrides
-from fossdoc_shop.hosting import cart, desk, handover, package, ready_mail, state, status
-from fossdoc_shop.tests.hosting_case import ADMIN, IMAGE, OTHER, WEB, HostedCase
+from fossdoc_shop.hosting import cart, desk, handover, package, state, status, store
+from fossdoc_shop.tests.hosting_case import ADMIN, OTHER, HostedCase
 from fossdoc_shop.tests.seed import use_language
 
 TEXTS = {
@@ -152,7 +152,6 @@ class TestDesk(HostedCase):
 			lambda: desk.mark(order, "done"),
 			lambda: desk.requeue(order),
 			lambda: desk.set_instance(order, "removed"),
-			lambda: desk.send_ready_again(order),
 		)
 		for user in ("Guest", OTHER):
 			frappe.set_user(user)
@@ -171,7 +170,6 @@ class TestDesk(HostedCase):
 			"mark",
 			"requeue",
 			"set_instance",
-			"send_ready_again",
 		):
 			self.assertIn(getattr(desk, name), frappe.whitelisted)
 		self.assertNotIn(desk.attention, frappe.whitelisted)
@@ -210,13 +208,7 @@ class TestDesk(HostedCase):
 
 		self.assertEqual(desk.attention(old, at, 24), "late")
 		self.assertIsNone(desk.attention(new, at, 24))
-		self.assertEqual(
-			desk.attention(frappe._dict({cart.STATE: "done", cart.READY_STATE: "failed"}), at, 24),
-			"ready_mail",
-		)
-		self.assertIsNone(
-			desk.attention(frappe._dict({cart.STATE: "done", cart.READY_STATE: "sent"}), at, 24)
-		)
+		self.assertIsNone(desk.attention(frappe._dict({cart.STATE: "done"}), at, 24))
 		self.assertEqual(
 			desk.attention(
 				frappe._dict({cart.STATE: "handed_over", cart.NOTE: "transport_fallback"}), at, 24
@@ -233,70 +225,69 @@ class TestDesk(HostedCase):
 
 		self.assertEqual(data["names"][1], "tsth-acme.fossdoc.com.json")
 		self.assertEqual(json.loads(data["init_text"]), {"admin_email": ADMIN})
-		self.assertEqual(data["inputs"]["domain"], "tsth-acme.fossdoc.com")
-		self.assertEqual((data["inputs"]["image_tag"], data["inputs"]["web_tag"]), (IMAGE, WEB))
-		self.assertNotIn("host", data["inputs"])
+		self.assertEqual(
+			data["inputs"],
+			{
+				"action": "deploy",
+				"domain": "tsth-acme.fossdoc.com",
+				"licence_file": data["names"][0],
+				"order_ref": order,
+			},
+		)
 		self.assertIn("-m 600", data["file_mode_note"])
 		self.assertEqual(len(data["commands"]), 4)
 		self.assertTrue(data["commands"][0].startswith("ssh node1 "))
 		self.assertEqual(data["workflow"], data["commands"][3])
-		self.assertEqual((data["extension"], data["missing_tags"], data["department"]), (False, [], "Acme"))
+		self.assertNotIn("tag", json.dumps(data["inputs"]) + data["workflow"])
+		self.assertEqual((data["extension"], data["department"], data["dns_unknown"]), (False, "Acme", False))
 		self.assertEqual(
 			[g["mark"] for g in data["result_guide"]],
 			["started", "done", "refused", "failed", "no RESULT line"],
 		)
+		guide = {g["mark"]: g["text"] for g in data["result_guide"]}
+		self.assertIn("welcome=sent", guide["done"])
+		self.assertIn("welcome=failed", guide["done"])
 		self.assertTrue(any("RESULT" in line for line in data["follow_commands"]))
 		self.assertFalse(data["account_has_signed_in"])
 		frappe.db.set_value("User", ADMIN, "last_login", frappe.utils.now())
 		self.assertTrue(desk.get_package(order)["account_has_signed_in"])
 
-	def test_without_the_tags_the_package_has_no_workflow_command_and_the_order_is_flagged(self):
-		order = self.make_order()
-		self.pay(order)
-		handover.handover(order)
-		self.configure(image_tag="", web_tag=IMAGE)
-
-		data = desk.get_package(order)
-		listed = desk.orders()
-
-		self.assertEqual(data["missing_tags"], ["image_tag"])
-		self.assertIsNone(data["workflow"])
-		self.assertEqual(len(data["commands"]), 3)
-		self.assertNotIn("gh workflow", "\n".join(data["commands"]))
-		self.assertEqual(listed["groups"]["handed_over"][0]["attention"], "tags_missing")
-		self.assertEqual(listed["attention"], 1)
-
-		self.configure(image_tag=IMAGE, web_tag=WEB)
-		self.assertIsNone(desk.orders()["groups"]["handed_over"][0]["attention"])
-
-	def test_an_order_of_a_server_that_exists_is_an_extension_and_never_waits_for_the_tags(self):
+	def test_an_order_of_a_server_that_exists_is_an_update_of_the_licence_with_no_init_file(self):
 		first = self.make_order("tsth-first")
 		second = self.make_order("tsth-ext")
 		# the name of the second order was first ordered by the first one: it is a new licence of that server
 		self.pay(second)
 		frappe.db.set_value("Hosted Domain", "tsth-ext", "first_order", first)
 		handover.handover(second)
-		self.configure(image_tag="", web_tag="")
 
 		data = desk.get_package(second)
 
-		self.assertEqual((data["extension"], data["action"], data["missing_tags"]), (True, "deploy", []))
-		self.assertEqual(len(data["names"]), 1)  # the licence file only: no init file
+		self.assertEqual((data["extension"], data["action"]), (True, "update-licence"))
+		self.assertEqual(len(data["names"]), 1)  # the licence file only: the host refuses an init file
 		self.assertIsNone(data["init_text"])
-		self.assertEqual(data["inputs"]["image_tag"], package.CURRENT_IMAGE_TAG)
-		self.assertNotIn("<", data["workflow"])  # a paste must not become a shell redirect
-		self.assertIn("-f action=deploy", data["workflow"])
-		self.assertNotIn("update-licence", json.dumps(data))
-		rows = [r for g in desk.orders()["groups"].values() for r in g if r["name"] == second]
-		self.assertNotEqual(rows[0]["attention"], "tags_missing")
+		self.assertIn("-f action=update-licence", data["workflow"])
+		self.assertNotIn("<", data["workflow"])
 
-	def test_the_flag_of_the_tags_belongs_to_the_waiting_states_only(self):
+	def test_an_order_whose_name_could_not_be_checked_in_dns_is_flagged_for_the_owner(self):
+		order = self.make_order()
+		self.pay(order)
+		handover.handover(order)
+		self.assertIsNone(desk.orders()["groups"]["handed_over"][0]["attention"])
+
+		store.set_dns_check("tsth-acme", True)
+
+		self.assertEqual(desk.orders()["groups"]["handed_over"][0]["attention"], "dns_unknown")
+		self.assertTrue(desk.get_package(order)["dns_unknown"])
 		at = state.utcnow()
-		for word, flagged in (("handed_over", True), ("started", True), ("paid", True), ("done", False)):
-			with self.subTest(word):
-				row = frappe._dict({cart.STATE: word, cart.PAID_AT: at})
-				self.assertEqual(desk.attention(row, at, 24, True) == "tags_missing", flagged)
-		self.assertIsNone(desk.attention(frappe._dict({cart.STATE: "handed_over", cart.PAID_AT: at}), at, 24))
+		for status_word, flagged in (
+			("handed_over", True),
+			("started", True),
+			("paid", True),
+			("done", False),
+		):
+			with self.subTest(status_word):
+				row = frappe._dict({cart.STATE: status_word, cart.PAID_AT: at})
+				self.assertEqual(desk.attention(row, at, 24, True) == "dns_unknown", flagged)
 
 	def test_the_page_reads_and_does_not_make_a_licence(self):
 		from fossdoc_shop import licensing
@@ -349,17 +340,22 @@ class TestDesk(HostedCase):
 
 		self.assertEqual(self.domain("tsth-acme")["status"], "blocked")
 
-	def test_the_owner_sends_the_ready_mail_again_from_the_page_only_when_it_failed(self):
+	def test_the_shop_sends_no_ready_mail_and_has_no_code_for_it(self):
+		import importlib.util
+
 		order = self.make_order()
 		self.pay(order)
 		handover.handover(order)
-		desk.mark(order, "done")
-		self.assertFalse(desk.send_ready_again(order))
-		frappe.db.set_value("Sales Order", order, cart.READY_STATE, "failed")
-		frappe.db.commit()
+		with patch.object(frappe, "sendmail") as sendmail:
+			desk.mark(order, "done")
 
-		self.assertTrue(desk.send_ready_again(order))
-		self.assertTrue(self.jobs("ready_mail.deliver")[-1]["again"])
+		sendmail.assert_not_called()
+		self.assertFalse([m for m, _ in self.enqueued if "ready" in m])
+		self.assertIsNone(importlib.util.find_spec("fossdoc_shop.hosting.ready_mail"))
+		self.assertFalse(hasattr(desk, "send_ready_again"))
+		self.assertFalse(frappe.db.exists("Notification", "Сервер FossDoc готовий"))
+		for field in ("hosting_ready_state", "hosting_ready_until"):
+			self.assertFalse(frappe.get_meta("Sales Order").has_field(field), field)
 
 
 class TestNoLeaks(HostedCase):
@@ -388,16 +384,11 @@ class TestNoLeaks(HostedCase):
 		frappe.db.set_value("Sales Order", order, cart.NOTE, "x")
 		doc = frappe.get_doc("Sales Order", order)
 		doc.customer_name = doc.customer_name  # a save of a stale-free document
-		with patch.object(frappe, "sendmail", lambda **kw: self.sent.append(kw)):
-			handover.mark(order, "done")
-			ready_mail.deliver(order)
-		with patch.object(frappe, "sendmail", side_effect=RuntimeError(self.SECRET)):
-			handover.set_instance(order, "suspended")
-			frappe.db.set_value("Sales Order", order, cart.READY_STATE, "failed")
-			ready_mail.deliver(order, again=True)
+		handover.mark(order, "done")
+		handover.set_instance(order, "suspended")
 		frappe.db.commit()
 
-		self.assertEqual(self.sent[0]["recipients"], [self.SECRET])  # it is used where it must be
+		self.assertEqual(self.sent, [])  # the shop sends no mail to the administrator address
 		for name, text in self.everything_written().items():
 			self.assertNotIn(self.SECRET, text, name)
 
@@ -464,10 +455,8 @@ class TestFreeze(HostedCase):
 		fresh = frappe.get_doc("Sales Order", order)
 		fresh.hosting_lease_until = None
 		fresh.hosting_attempt = 9
-		fresh.hosting_ready_state = "sent"
 		cart.keep_control_fields(fresh)
 		self.assertEqual(fresh.hosting_attempt, 0)
-		self.assertEqual(fresh.hosting_ready_state or "", "")
 		self.assertIsNotNone(fresh.hosting_lease_until)
 
 	def test_the_frozen_fields_stay_frozen_for_the_name_the_organisation_and_the_address(self):
@@ -483,10 +472,6 @@ class TestFreeze(HostedCase):
 		for field in cart.CONTROL_FIELDS:
 			self.assertTrue(frappe.get_meta("Sales Order").has_field(field), field)
 			self.assertFalse(frappe.get_meta("Quotation").has_field(field), field)
-		self.assertEqual(
-			frappe.get_meta("Sales Order").get_field(cart.READY_STATE).options.split("\n"),
-			["", *cart.READY_STATES],
-		)
 
 	def test_a_new_order_without_the_rental_line_drops_the_hosting_values_and_ends_the_carts_reservation(
 		self,
@@ -508,7 +493,7 @@ class TestFreeze(HostedCase):
 
 		cart.clear_stale_fields(doc)
 
-		self.assertEqual([doc.get(f) for f in (*cart.FIELDS, *cart.CONTROL_FIELDS)], [None] * 11)
+		self.assertEqual([doc.get(f) for f in (*cart.FIELDS, *cart.CONTROL_FIELDS)], [None] * 9)
 		self.assertLessEqual(frappe.db.get_value("Hosted Domain", "tsth-cart", "expires_at"), state.now())
 
 	def test_the_payment_request_hook_calls_the_hand_over_before_the_letter_with_the_time_of_the_payment(

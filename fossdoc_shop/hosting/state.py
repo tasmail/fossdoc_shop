@@ -1,4 +1,4 @@
-"""The guarded updates of the hand-over: every change of `hosting_state`, of the ready-mail state and of the row of a
+"""The guarded updates of the hand-over: every change of `hosting_state` and of the row of a
 name is one UPDATE whose WHERE clause holds the state it expects, and the caller learns from the number of changed rows
 whether it was the one that moved. That is what makes two runners (the hook and the retry job), two payments and a
 late result safe: of two callers one changes the row, the other changes nothing and stops.
@@ -15,7 +15,6 @@ from frappe.utils import now_datetime
 from fossdoc_shop.hosting import cart
 
 HANDOVER_LEASE_MINUTES = 10  # the time a runner owns an order before another may take it
-READY_LEASE_MINUTES = 10  # the time a ready mail may stay in `sending` before it is called failed
 ORDER = "tabSales Order"
 
 
@@ -94,16 +93,6 @@ def claim(order: str, at: datetime | None = None) -> int | None:
 	attempt = int(frappe.db.get_value("Sales Order", order, cart.ATTEMPT) or 0)
 	frappe.db.commit()
 	return attempt
-
-
-def ready_move(order: str, from_states: tuple[str, ...], to: str, until: datetime | None = None) -> bool:
-	"""The state of the ready mail, guarded the same way (an empty value is `none`)."""
-	frappe.db.sql(
-		f"UPDATE `{ORDER}` SET hosting_ready_state = %s, hosting_ready_until = %s"
-		" WHERE name = %s AND IFNULL(hosting_ready_state, '') IN %s",
-		(to, until, order, tuple(from_states)),
-	)
-	return changed() == 1
 
 
 def comment(order: str, text: str) -> None:

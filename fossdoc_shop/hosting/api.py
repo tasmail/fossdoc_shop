@@ -10,7 +10,7 @@ from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime
 
-from fossdoc_shop.hosting import cart, reservation, store, validate
+from fossdoc_shop.hosting import cart, namecheck, reservation, store, validate
 
 LANGUAGES = ("uk", "ru", "en")
 
@@ -48,6 +48,9 @@ def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
 			_("Назва організації: від 2 до 100 символів, літери, цифри, пробіл та . , - ' \" & ( ) / №."),
 			frappe.ValidationError,
 		)
+	verdict = namecheck.check(subdomain, config["reserved_names"])
+	if verdict in (namecheck.RESERVED, namecheck.TAKEN):
+		frappe.throw(_("Ця адреса недоступна. Оберіть іншу."), frappe.ValidationError)
 	email = frappe.db.get_value("User", frappe.session.user, "email") or ""
 	if not validate.admin_email_valid(email):
 		frappe.throw(
@@ -80,6 +83,8 @@ def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
 			_("Ви вже зарезервували максимальну кількість адрес. Завершіть замовлення або зачекайте."),
 			frappe.ValidationError,
 		)
+	# a lookup that failed does not reject the name: the owner is told (Hosted Domain.dns_check)
+	store.set_dns_check(subdomain, verdict == namecheck.UNKNOWN)
 	# the admin e-mail is the one of the session user, read above; never a value of the request
 	frappe.db.set_value(
 		"Quotation",

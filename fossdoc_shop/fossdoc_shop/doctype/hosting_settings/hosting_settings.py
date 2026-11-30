@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from fossdoc_shop.hosting import package
+from fossdoc_shop.hosting import namecheck
 from fossdoc_shop.hosting.store import (
 	DEFAULT_ATTENTION_HOURS,
 	DEFAULT_HANDOVER_ATTEMPTS,
@@ -24,13 +24,12 @@ class HostingSettings(Document):
 				_("Термін оренди сервера: від 1 до {0} місяців.").format(MAX_RENTAL_MONTHS),
 				frappe.ValidationError,
 			)
-		for name in ("image_tag", "web_tag"):
-			value = (self.get(name) or "").strip()
-			if value and not package.valid_tag(value):
-				frappe.throw(
-					_("Тег образу: рівно 40 символів 0-9 і a-f (повний sha коміту)."), frappe.ValidationError
-				)
-			self.set(name, value)
+		bad = namecheck.invalid_names(self.reserved_names)
+		if bad:
+			frappe.throw(
+				_("Зарезервовані імена: малі літери a-z, цифри та дефіс, по одному в рядку."),
+				frappe.ValidationError,
+			)
 		for name in ("handover_attempts", "attention_hours"):
 			if not self.get(name):
 				self.set(

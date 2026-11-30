@@ -8,8 +8,6 @@ import unittest
 from fossdoc_shop.hosting import package, transport
 
 LICENCE = b'\xef\xbb\xbf<License xmlns="urn:x"><Info><LicenseOwner>Acme</LicenseOwner></Info><Secret>x</Secret></License>'
-IMAGE = "a" * 40
-WEB = "0123456789abcdef" * 2 + "01234567"
 EMAIL = "owner.name+tag@example.org"
 
 
@@ -21,8 +19,6 @@ def build(**changes):
 		"admin_email": EMAIL,
 		"licence": LICENCE,
 		"host": "node1",
-		"image_tag": IMAGE,
-		"web_tag": WEB,
 	}
 	return package.build_package(**{**values, **changes})
 
@@ -136,7 +132,7 @@ class TestSubdomainAndAction(unittest.TestCase):
 
 
 class TestInputs(unittest.TestCase):
-	def test_a_new_server_is_a_deploy_with_exactly_the_inputs_that_the_workflow_has(self):
+	def test_a_new_server_is_a_deploy_of_the_domain_and_the_licence_and_nothing_about_a_version(self):
 		made = build()
 
 		self.assertEqual(
@@ -145,65 +141,52 @@ class TestInputs(unittest.TestCase):
 				"action": "deploy",
 				"domain": "acme-docs.fossdoc.com",
 				"licence_file": made.licence_name,
-				"image_tag": IMAGE,
-				"web_tag": WEB,
+				"order_ref": "SAL-ORD-1",
 			},
 		)
-		self.assertEqual((made.extension, made.missing_tags()), (False, []))
+		self.assertFalse(made.extension)
 		self.assertEqual([made.init_name], [n for n in made.files() if n.endswith(".json")])
+		for gone in ("missing_tags", "tags", "valid_tag", "TAG", "CURRENT_IMAGE_TAG", "UNKNOWN_TAG"):
+			self.assertFalse(hasattr(package, gone) or hasattr(made, gone), gone)
+		with self.assertRaises(TypeError):
+			build(image_tag="a" * 40)  # the shop has no version and no tag to pass
 
-	def test_no_input_that_the_host_does_not_have_and_no_confirm_domain_for_a_deploy(self):
-		for made in (build(), build(new_name=False), build(image_tag="", web_tag="")):
+	def test_no_input_that_the_host_does_not_have_and_no_confirm_domain(self):
+		for made in (build(), build(new_name=False)):
 			with self.subTest(made.extension):
 				self.assertLessEqual(
-					set(made.inputs()), {"action", "domain", "licence_file", "image_tag", "web_tag", "debug"}
+					set(made.inputs()), {"action", "domain", "licence_file", "order_ref", "order"}
 				)
-				for gone in ("host", "subdomain", "init_file", "confirm", "order_ref", "confirm_domain"):
+				for gone in (
+					"host",
+					"subdomain",
+					"init_file",
+					"confirm",
+					"confirm_domain",
+					"image_tag",
+					"web_tag",
+				):
 					self.assertNotIn(gone, made.inputs())
-				self.assertNotIn("confirm_domain", " ".join(made.commands()))
-				self.assertNotIn("update-licence", json.dumps(made.inputs()) + " ".join(made.commands()))
-				self.assertEqual(made.action, "deploy")
+				text = " ".join(made.commands())
+				for gone in ("confirm_domain", "image_tag", "web_tag", "debug"):
+					self.assertNotIn(gone, text)
 
-	def test_an_extension_is_a_deploy_of_the_new_licence_file_alone_and_keeps_the_tags_of_the_server(self):
+	def test_an_order_id_that_the_host_would_refuse_is_left_out_of_the_inputs(self):
+		self.assertNotIn("order_ref", build(order_ref="x" * 65).inputs())
+		self.assertNotIn("order_ref", build(order_ref="bad id").inputs())
+		self.assertNotIn("order_ref", build(order_ref="").inputs())
+
+	def test_a_new_licence_of_a_server_that_exists_is_update_licence_with_one_file_and_no_init(self):
 		made = build(new_name=False, org_name="", admin_email="")
 
-		self.assertEqual((made.action, made.extension), ("deploy", True))
+		self.assertEqual((made.action, made.extension), ("update-licence", True))
 		self.assertEqual(
 			(made.init_name, made.init), (None, None)
 		)  # the host refuses an init file of a live tenant
 		self.assertEqual(list(made.files()), [made.licence_name])
+		self.assertEqual(made.inputs()["action"], "update-licence")
 		self.assertEqual(made.inputs()["licence_file"], made.licence_name)
-		# never the tags of the settings: new tags would update the server that runs
-		self.assertEqual(made.inputs()["image_tag"], package.CURRENT_IMAGE_TAG)
-		self.assertEqual(made.inputs()["web_tag"], package.CURRENT_WEB_TAG)
-		self.assertNotIn(IMAGE, " ".join(made.commands()))
-		self.assertEqual(made.missing_tags(), [])
-		self.assertNotIn("<", " ".join(made.commands()))  # a paste must not become a shell redirect
-
-	def test_tags_that_are_missing_or_not_a_full_sha_give_no_command_and_are_named(self):
-		cases = (
-			("", "", ["image_tag", "web_tag"]),
-			(IMAGE, "", ["web_tag"]),
-			("", WEB, ["image_tag"]),
-			(IMAGE[:39], WEB, ["image_tag"]),
-			(IMAGE, WEB.upper(), ["web_tag"]),
-			(IMAGE, " " + WEB[1:], ["web_tag"]),
-			("g" * 40, WEB, ["image_tag"]),
-		)
-		for image, web, missing in cases:
-			with self.subTest(image=image[:5], web=web[:5]):
-				made = build(image_tag=image, web_tag=web)
-				self.assertEqual(made.missing_tags(), missing)
-				self.assertIsNone(made.workflow_command())
-				self.assertEqual(len(made.commands()), 3)  # the copy only: no broken `gh workflow run`
-				self.assertNotIn("gh workflow", " ".join(made.commands()))
-
-	def test_the_tag_rule_is_the_guard_of_the_host(self):
-		self.assertTrue(package.valid_tag("0" * 40))
-		self.assertTrue(package.valid_tag("abcdef0123456789" * 2 + "abcdef01"))
-		for bad in ("", None, 5, "0" * 39, "0" * 41, "A" * 40, "g" * 40, "0" * 39 + "\n", " " + "0" * 39):
-			with self.subTest(bad):
-				self.assertFalse(package.valid_tag(bad))
+		self.assertNotIn("<", " ".join(made.commands()))
 
 
 class TestWhatIsNeverShown(unittest.TestCase):
@@ -249,16 +232,17 @@ class TestWhatIsNeverShown(unittest.TestCase):
 		self.assertEqual(
 			workflow,
 			f"gh workflow run deploy-tenant.yml -R tasmail/fossdoc-infra --ref main -f action=deploy "
-			f"-f domain=acme-docs.fossdoc.com -f licence_file={made.licence_name} -f image_tag={IMAGE} -f web_tag={WEB}",
+			f"-f domain=acme-docs.fossdoc.com -f licence_file={made.licence_name} -f order_ref=SAL-ORD-1",
 		)
 
-	def test_an_extension_command_copies_one_file_and_names_the_placeholders_of_the_current_tags(self):
+	def test_an_extension_command_copies_one_file_and_runs_update_licence(self):
 		made = build(new_name=False)
 		*copy, workflow = made.commands()
 
 		self.assertNotIn(".json", " ".join(copy))
 		self.assertEqual(sum("sudo install" in line for line in copy), 1)
-		self.assertIn(f"-f image_tag={package.CURRENT_IMAGE_TAG}", workflow)
+		self.assertIn("-f action=update-licence", workflow)
+		self.assertNotIn("deploy", workflow.split("--ref main")[1])
 
 	def test_a_host_that_is_not_a_plain_name_is_not_put_into_a_command(self):
 		self.assertIn("<host>", build(host="x; rm -rf /").commands()[0])
@@ -271,6 +255,10 @@ class TestResultGuide(unittest.TestCase):
 
 		self.assertEqual(sorted(guide), ["done", "failed", "no RESULT line", "refused", "started"])
 		self.assertIn("RESULT ok", guide["done"])
+		self.assertIn("welcome=sent", guide["done"])
+		self.assertIn("welcome=failed", guide["done"])
+		self.assertIn("sends the mail again", guide["done"])
+		self.assertIn("the shop sends nothing", guide["done"])
 		self.assertIn("says refused", guide["refused"])
 		self.assertIn("phase=-", guide["refused"])
 		self.assertNotIn("or licence", guide["refused"])

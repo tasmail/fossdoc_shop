@@ -12,7 +12,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
 
-from fossdoc_shop.hosting import api, reservation, store
+from fossdoc_shop.hosting import api, namecheck, reservation, store
 
 SETTINGS = "Hosting Settings"
 A, B = "hosting-a@example.org", "hosting-b@example.org"
@@ -27,6 +27,18 @@ def make_user(email):
 
 class HostingCase(FrappeTestCase):
 	def setUp(self):
+		# no real network: a name is free in DNS unless a test puts it into `self.dns`
+		self.dns = {}
+		self.dns_calls = []
+
+		def resolve(domain):
+			self.dns_calls.append(domain)
+			return self.dns.get(domain.split(".")[0], namecheck.FREE)
+
+		patcher = patch.object(namecheck, "lookup", resolve)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		self.addCleanup(frappe.db.set_single_value, SETTINGS, "reserved_names", "forum\nsite-qa")
 		for email in (A, B):
 			make_user(email)
 		frappe.db.delete("Hosted Domain", {"account": ["in", [A, B]]})
@@ -87,34 +99,29 @@ class TestDocTypes(HostingCase):
 		perms = frappe.get_meta(SETTINGS).permissions
 		self.assertFalse(any(p.delete or p.share or p.print or p.email for p in perms))
 
-	def test_the_image_tags_are_web_settings_checked_as_the_host_checks_them(self):
+	def test_the_reserved_names_are_a_setting_with_the_defaults_and_are_checked_on_save(self):
 		meta = frappe.get_meta(SETTINGS)
-		for name in ("image_tag", "web_tag"):
-			self.assertEqual(meta.get_field(name).fieldtype, "Data")
-			self.assertFalse(meta.get_field(name).default)  # no tag is invented
-		self.addCleanup(frappe.db.set_single_value, SETTINGS, "image_tag", "")
-		self.addCleanup(frappe.db.set_single_value, SETTINGS, "web_tag", "")
-		for bad in ("abc", "g" * 40, "A" * 40, "a" * 39, "a" * 41, "a" * 40 + "x"):
-			with self.subTest(bad[:8], len=len(bad)):
-				doc = frappe.get_doc(SETTINGS)
-				doc.image_tag, doc.web_tag = bad, ""
-				with self.assertRaises(frappe.ValidationError):
-					doc.save()
-		good, other = "0123456789abcdef" * 2 + "01234567", "f" * 40
-		doc = frappe.get_doc(SETTINGS)
-		doc.image_tag, doc.web_tag = f"  {good} ", other
-		doc.save()
-		settings = store.settings()
-		self.assertEqual((settings["image_tag"], settings["web_tag"]), (good, other))
-		doc.image_tag = doc.web_tag = (
-			""  # empty is allowed: the hand-over page then says the tags are missing
+		for gone in ("image_tag", "web_tag"):
+			self.assertIsNone(
+				meta.get_field(gone), gone
+			)  # the shop knows nothing about the images of the hosting
+		self.assertEqual(meta.get_field("reserved_names").fieldtype, "Small Text")
+		self.assertEqual(
+			namecheck.parse_names(meta.get_field("reserved_names").default), ("forum", "site-qa")
 		)
+		doc = frappe.get_doc(SETTINGS)
+		doc.reserved_names = "Forum, site-qa\n  billing  \nbilling"
 		doc.save()
-		settings = store.settings()
-		self.assertEqual((settings["image_tag"], settings["web_tag"]), ("", ""))
-		# a value that got into the table without the form is not trusted either
-		frappe.db.set_single_value(SETTINGS, "image_tag", "not-a-sha")
-		self.assertEqual(store.settings()["image_tag"], "")
+		self.assertEqual(store.settings()["reserved_names"], ("forum", "site-qa", "billing"))
+		for bad in ("bad name!", "-x", "a.b", "ünï"):
+			doc = frappe.get_doc(SETTINGS)
+			doc.reserved_names = bad
+			with self.subTest(bad), self.assertRaises(frappe.ValidationError):
+				doc.save()
+		doc = frappe.get_doc(SETTINGS)
+		doc.reserved_names = ""
+		doc.save()
+		self.assertEqual(store.settings()["reserved_names"], ())  # saved empty is empty: the owner's choice
 
 	def test_a_guest_and_a_customer_cannot_read_a_reservation(self):
 		frappe.get_doc(
@@ -241,6 +248,46 @@ class TestApi(HostingCase):
 		)
 		self.assertEqual((row.status, row.account, row.admin_email), ("reserved", A, A))
 		self.assertEqual(row.org_name, '"Ромашка" Мар\'яна')
+
+	def test_a_reserved_name_of_the_setting_is_refused_and_asks_no_dns(self):
+		self.turn_on()
+		frappe.set_user(A)
+		for name in ("site-qa", "forum", "qa", "admin"):
+			with self.subTest(name), self.assertRaises(frappe.ValidationError):
+				api.save_cart_fields(name, "Acme")
+		self.assertEqual(self.dns_calls, [])
+		self.assertFalse(frappe.db.exists("Hosted Domain", "site-qa"))
+		frappe.db.set_single_value(SETTINGS, "reserved_names", "tsthost9")
+		with self.assertRaises(frappe.ValidationError):
+			api.save_cart_fields("tsthost9", "Acme")
+		api.save_cart_fields("site-qa-x", "Acme")  # only the names of the list, not what starts with them
+
+	def test_a_name_that_answers_in_dns_is_refused_and_one_that_does_not_is_kept(self):
+		self.turn_on()
+		frappe.set_user(A)
+		self.dns["tsthost1"] = namecheck.TAKEN
+
+		with self.assertRaises(frappe.ValidationError):
+			api.save_cart_fields("tsthost1", "Acme")
+
+		self.assertFalse(frappe.db.exists("Hosted Domain", "tsthost1"))  # nothing is held for a taken name
+		api.save_cart_fields("tsthost2", "Acme")
+		self.assertEqual(self.dns_calls, ["tsthost1.fossdoc.com", "tsthost2.fossdoc.com"])
+		self.assertEqual(frappe.db.get_value("Hosted Domain", "tsthost2", "dns_check"), "")
+
+	def test_a_lookup_that_failed_keeps_the_name_and_marks_it_for_the_owner(self):
+		self.turn_on()
+		frappe.set_user(A)
+		self.dns["tsthost1"] = namecheck.UNKNOWN
+
+		api.save_cart_fields("tsthost1", "Acme")
+
+		self.assertEqual(
+			frappe.db.get_value("Hosted Domain", "tsthost1", ["status", "dns_check"]), ("reserved", "unknown")
+		)
+		self.dns["tsthost1"] = namecheck.FREE  # the next save sees the name free: the mark goes
+		api.save_cart_fields("tsthost1", "Acme")
+		self.assertEqual(frappe.db.get_value("Hosted Domain", "tsthost1", "dns_check"), "")
 
 	def test_a_bad_name_a_bad_organisation_and_a_taken_name_are_refused_without_a_row(self):
 		self.turn_on()

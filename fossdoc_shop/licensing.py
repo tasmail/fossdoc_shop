@@ -363,9 +363,31 @@ def sign(root, private_key) -> None:
 	_dsig(signature, "SignatureValue").text = _b64(value)
 
 
+def ensure_localization(root, spec: Spec) -> bool:
+	"""A licence of a server (not the demo) must say `<Localization>uk-UA</Localization>` inside `Info` BEFORE it is
+	signed: the hosting applies the language of a tenant once, at the first start of its database, from this element,
+	and a later licence cannot change it. Adds the element (after the owner and the end date, where the generator puts
+	it) when it is missing or empty. Returns True when it had to add it."""
+	if spec.profile == "demo":
+		return False
+	info = root.find(f"{{{LICENSE_NS}}}Info")
+	found = info.find(f"{{{LICENSE_NS}}}Localization")
+	if found is not None and (found.text or "").strip():
+		return False
+	if found is None:
+		found = etree.Element(f"{{{LICENSE_NS}}}Localization")
+		after = info.find(f"{{{LICENSE_NS}}}ExpireDate")
+		if after is None:
+			after = info.find(f"{{{LICENSE_NS}}}LicenseOwner")
+		after.addnext(found)
+	found.text = LOCALIZATION
+	return True
+
+
 def generate(spec: Spec, key_xml: str, license_id: str | None = None) -> bytes:
 	"""The signed licence as a file: UTF-8 with a byte order mark and indented, like the one of the generator."""
 	root = build_document(spec, license_id or str(uuid.uuid4()))
+	ensure_localization(root, spec)
 	sign(root, load_private_key(key_xml))
 	etree.indent(root, space="  ")
 	return b"\xef\xbb\xbf" + etree.tostring(root, encoding="utf-8")
