@@ -62,6 +62,7 @@ def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
 	quotation = cart.open_cart_quotation(frappe.session.user)
 	if not quotation or not cart.quotation_has_rental(quotation):
 		frappe.throw(_("У кошику немає оренди сервера."), frappe.ValidationError)
+	cart.check_rental_only(cart.quotation_codes(quotation))
 	previous = frappe.db.get_value("Quotation", quotation, cart.SUBDOMAIN)
 	if previous and previous != subdomain:
 		# the cart's own old name ends first, so that changing the name never hits the limit of live reservations
@@ -160,6 +161,7 @@ def save_cart_topup(subdomain: str, lang: str | None = None):
 	quotation = cart.open_cart_quotation(frappe.session.user)
 	if not quotation or not cart.quotation_has_rental(quotation):
 		return {"subdomain": server.name, "cart": False}
+	cart.check_rental_only(cart.quotation_codes(quotation))
 	previous = frappe.db.get_value("Quotation", quotation, cart.SUBDOMAIN)
 	if previous and previous != server.name:
 		store.release(

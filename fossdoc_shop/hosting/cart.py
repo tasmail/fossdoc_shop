@@ -270,6 +270,29 @@ def ensure_fields():
 	create_custom_fields({"Quotation": fields, "Sales Order": [*fields, *control]})
 
 
+def rental_only_text() -> str:
+	return _(
+		"Оренда сервера оформлюється окремим замовленням. Приберіть з кошика інші позиції і спробуйте ще раз."
+	)
+
+
+def codes_of(doc) -> list[str]:
+	return [row.get("item_code") or "" for row in doc.get("items") or []]
+
+
+def check_rental_only(codes) -> None:
+	"""A rented server is ordered on its own: the licence of the rental takes only the rental item and the neutral lines,
+	so an order with any other line would be paid and then could not get a licence. It is refused before the payment."""
+	from fossdoc_shop import licensing
+
+	if licensing.foreign_rental_codes(codes):
+		frappe.throw(rental_only_text(), frappe.ValidationError)
+
+
+def quotation_codes(name: str) -> list[str]:
+	return frappe.get_all("Quotation Item", filters={"parent": name}, pluck="item_code")
+
+
 def is_rental_order(doc) -> bool:
 	return any(row.get("item_code") == RENTAL_ITEM for row in doc.get("items") or [])
 
@@ -403,6 +426,7 @@ def check_cart_order(doc, user: str):
 	"""The order of the cart with the rental item must hold a valid name that is still reserved for this account, a
 	valid organisation name and the administrator e-mail that the server froze when the name was reserved. An order of
 	the action `update-licence` holds the name of a server of the account instead (`check_topup_order`)."""
+	check_rental_only(codes_of(doc))
 	if doc.get(ACTION) == UPDATE_LICENCE:
 		return check_topup_order(doc, user)
 	subdomain = doc.get(SUBDOMAIN) or ""
