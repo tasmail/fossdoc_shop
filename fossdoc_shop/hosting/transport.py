@@ -25,6 +25,9 @@ class Result:
 	kind: str
 	code: str = ""  # a word for the owner and the log; never a value of the package
 	state: str = ""  # `status` only: running | done | failed | unknown
+	not_sent: bool = (
+		False  # an `unknown` launch that certainly sent nothing: it is marked at once, not waited for
+	)
 
 	@property
 	def ok(self) -> bool:

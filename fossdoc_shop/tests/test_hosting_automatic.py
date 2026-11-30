@@ -42,8 +42,12 @@ class FakeClient:
 	def __init__(self, script=None):
 		self.script = {k: list(v) for k, v in (script or {}).items()}
 		self.calls = []
+		self.find_args = []
+		self.hooks = {}  # a call -> a function that runs when the call is made (a race in the middle of a call)
 
 	def answer(self, call, default):
+		if call in self.hooks:
+			self.hooks[call]()
 		queue = self.script.get(call)
 		if queue:
 			value = queue.pop(0)
@@ -56,8 +60,9 @@ class FakeClient:
 		self.calls.append(("dispatch", inputs))
 		return self.answer("dispatch", (RUN, RUN_URL))
 
-	def find_run(self, name):
+	def find_run(self, name, since=None, exclude=()):
 		self.calls.append(("find_run", name))
+		self.find_args.append({"since": since, "exclude": tuple(exclude)})
 		return self.answer("find_run", None)
 
 	def get_run(self, run_id):
@@ -283,9 +288,13 @@ class AutomaticCase(HostedCase):
 		self.mail.stop()
 		self.pause.stop()
 		self.factory.stop()
-		for field in ("order_public_key", "failure_mail"):
-			frappe.db.set_single_value("Hosting Settings", field, None)
 		super().tearDown()
+		# the values of these two were set by `setUp`: the rows go, so the defaults of the DocType apply again
+		frappe.db.sql(
+			"DELETE FROM tabSingles WHERE doctype = 'Hosting Settings' AND field IN ('order_public_key', 'failure_mail')"
+		)
+		frappe.db.commit()
+		frappe.clear_cache(doctype="Hosting Settings")
 
 	def paid(self, name="tsth-acme", **fields):
 		order = self.make_order(name, **fields)
@@ -740,9 +749,31 @@ class TestNothingLeaks(AutomaticCase):
 				self.assertNotIn(secret, text, name)
 
 
-class TestSettingsOfTheAutomaticWay(FrappeTestCase):
-	def tearDown(self):
+class SettingsRows:
+	"""A test that saves Hosting Settings leaves no row of the fields it touched: the defaults of the DocType apply again."""
+
+	FIELDS = (
+		"automatic_transport",
+		"order_public_key",
+		"host_repository",
+		"host_workflow",
+		"failure_mail",
+		"reserved_names",
+		"hosting_token",
+	)
+
+	def clean_settings(self):
 		frappe.db.rollback()
+		frappe.db.sql(
+			"DELETE FROM tabSingles WHERE doctype = 'Hosting Settings' AND field IN %s", (self.FIELDS,)
+		)
+		frappe.db.commit()
+		frappe.clear_cache(doctype="Hosting Settings")
+
+
+class TestSettingsOfTheAutomaticWay(SettingsRows, FrappeTestCase):
+	def tearDown(self):
+		self.clean_settings()
 		super().tearDown()
 
 	def save(self, **values):
@@ -798,8 +829,12 @@ class TestSettingsOfTheAutomaticWay(FrappeTestCase):
 		)
 
 
-class TestReviewNotes(FrappeTestCase):
+class TestReviewNotes(SettingsRows, FrappeTestCase):
 	"""The two LOW notes of the review of the reserved names and the DNS check."""
+
+	def tearDown(self):
+		self.clean_settings()
+		super().tearDown()
 
 	def test_the_lookup_asks_for_the_fqdn_with_a_trailing_dot_so_no_search_domain_can_answer(self):
 		asked = []
@@ -851,3 +886,331 @@ class TestReviewNotes(FrappeTestCase):
 			"DELETE FROM tabSingles WHERE doctype = 'Hosting Settings' AND field = 'reserved_names'"
 		)
 		self.assertEqual(store.settings()["reserved_names"], ("forum", "site-qa"))  # never saved: the default
+
+
+class TestSenderThatDied(AutomaticCase):
+	"""Review 1: a worker that dies after the claim may have sent; the order is never sent blindly again."""
+
+	def claimed(self, minutes_ago, name="tsth-acme"):
+		order = self.paid(name)
+		made = package.build(order)
+		frappe.db.set_value(
+			"Sales Order",
+			order,
+			{
+				cart.STATE: "handing_over",
+				cart.RUN_STATE: "dispatching",
+				cart.RUN_AT: state.utcnow() - timedelta(minutes=minutes_ago),
+				cart.DISPATCHES: 1,
+			},
+		)
+		frappe.db.commit()
+		return order, made
+
+	def test_a_claim_that_is_old_is_looked_for_by_name_and_never_sent_again(self):
+		order, made = self.claimed(minutes_ago=10)
+
+		result = automatic.AutomaticTransport(self.client).launch(made)
+
+		self.assertEqual((result.kind, result.code), (transport.UNKNOWN, "dispatch_unknown"))
+		self.assertEqual(self.client.named("dispatch"), [])
+		row = self.run_row(order)
+		self.assertEqual((row[cart.RUN_STATE], row[cart.DISPATCHES]), ("searching", 1))
+		# the job finds the run that the dead sender made
+		frappe.db.set_value("Sales Order", order, cart.STATE, "handed_over")
+		self.client.script = {"find_run": [(RUN, RUN_URL)], "get_run": [("completed", "success")]}
+		automatic.poll(self.later(1))
+		self.assertEqual(self.hosting_state(order), "done")
+		self.assertEqual(self.client.named("dispatch"), [])
+
+	def test_a_claim_that_is_fresh_belongs_to_a_sender_that_is_at_work(self):
+		order, made = self.claimed(minutes_ago=0)
+
+		result = automatic.AutomaticTransport(self.client).launch(made)
+
+		self.assertEqual(result.code, "already_sent")
+		self.assertEqual(self.run_row(order)[cart.RUN_STATE], "dispatching")
+
+	def test_the_job_turns_a_dead_claim_into_a_search_and_leaves_a_live_one_alone(self):
+		dead, _ = self.claimed(minutes_ago=10)
+		frappe.db.set_value("Sales Order", dead, cart.STATE, "started")
+		frappe.db.set_value("Sales Order", dead, cart.POLL_AT, state.now() - timedelta(seconds=5))
+		live, _ = self.claimed(minutes_ago=0, name="tsth-live")
+		frappe.db.set_value("Sales Order", live, cart.STATE, "started")
+		frappe.db.set_value("Sales Order", live, cart.POLL_AT, state.now() - timedelta(seconds=5))
+		frappe.db.commit()
+
+		automatic.poll(state.now())
+
+		self.assertEqual(self.run_row(dead)[cart.RUN_STATE], "searching")
+		self.assertEqual(self.run_row(live)[cart.RUN_STATE], "dispatching")
+		self.assertEqual(self.client.named("dispatch"), [])
+
+
+class TestDoneBeforeDelete(AutomaticCase):
+	def test_done_is_committed_before_the_run_is_deleted(self):
+		from fossdoc_shop.tests.hosting_case import run_threads
+
+		order = self.paid()
+		handover.handover(order)
+		seen = []
+
+		def look():
+			# a connection of its own (a thread): what is committed is what it sees
+			results, errors = run_threads(
+				frappe.local.site, [lambda: frappe.db.get_value("Sales Order", order, cart.STATE)]
+			)
+			seen.extend([*results, *errors])
+
+		self.client.hooks["delete_run"] = look
+		self.client.script = {"get_run": [("completed", "success")]}
+
+		automatic.poll(self.later(1))
+
+		self.assertEqual(seen, ["done"])  # another connection sees `done` when the DELETE is made
+
+
+class TestOldRunIsNotTheNewOne(AutomaticCase):
+	def test_a_resend_looks_only_for_a_run_made_after_the_dispatch_and_never_the_old_one(self):
+		order = self.paid()
+		handover.handover(order)
+		self.client.script = {"get_run": [("completed", "failure")]}
+		automatic.poll(self.later(1))
+		self.assertTrue(handover.requeue(order))
+		row = frappe.db.get_value("Sales Order", order, [cart.OLD_RUN_ID, cart.RUN_ID], as_dict=True)
+		self.assertEqual((row[cart.OLD_RUN_ID], row[cart.RUN_ID]), (RUN, None))
+		self.client.find_args.clear()
+		self.client.script = {"dispatch": [(None, None)], "find_run": [None, None, None]}
+
+		handover.handover(order)
+
+		self.assertEqual(len(self.client.find_args), 3)
+		for args in self.client.find_args:
+			self.assertEqual(args["exclude"], (RUN,))
+			self.assertGreater(args["since"], state.utcnow() - timedelta(minutes=5))
+		self.assertEqual(self.run_row(order)[cart.RUN_STATE], "searching")
+		# the job asks the same way
+		self.client.find_args.clear()
+		automatic.poll(self.later(1))
+		self.assertEqual(self.client.find_args[0]["exclude"], (RUN,))
+		self.assertIsNotNone(self.client.find_args[0]["since"])
+
+	def test_the_client_takes_a_run_only_if_it_was_made_in_time_and_is_not_excluded(self):
+		runs = {
+			"workflow_runs": [
+				{"id": 3, "display_title": "T", "created_at": "2026-11-30T09:00:00Z", "html_url": "u3"},
+				{"id": 2, "display_title": "T", "created_at": "2026-11-30T11:00:00Z", "html_url": "u2"},
+				{"id": 1, "display_title": "T", "created_at": "2026-11-30T10:00:00Z", "html_url": "u1"},
+				{"id": 0, "display_title": "T", "html_url": "u0"},
+			]
+		}
+		since = github.parse_time("2026-11-30T10:30:00Z")
+		answers = []
+
+		def send(method, url, headers, payload=None, timeout=0):
+			return 200, runs
+
+		client = github.Client(TOKEN, REPO, "deploy-tenant.yml", transport=send)
+
+		self.assertEqual(client.find_run("T", since=since), ("2", "u2"))  # 2 is the newest of those in time
+		self.assertEqual(
+			client.find_run("T", since=since, exclude=("2",)), None
+		)  # 3 and 1 are before, 0 has no time
+		self.assertEqual(client.find_run("T", exclude=("3", "2")), ("1", "u1"))
+		answers.append(github.parse_time("garbage"))
+		self.assertEqual(answers, [None])
+
+
+class TestPreSendFailuresAreVisible(AutomaticCase):
+	def extension_order(self):
+		first = self.make_order("tsth-first")
+		second = self.make_order("tsth-ext")
+		self.pay(second)
+		frappe.db.set_value("Hosted Domain", "tsth-ext", "first_order", first)
+		frappe.db.commit()
+		return second
+
+	def test_an_update_that_was_sent_before_is_marked_and_the_owner_is_told_not_left_silent(self):
+		order = self.extension_order()
+		frappe.db.set_value("Sales Order", order, cart.DISPATCHES, 1)
+		frappe.db.commit()
+
+		self.assertEqual(handover.handover(order), "unknown")
+
+		self.assertEqual(self.hosting_state(order), "unknown")
+		self.assertEqual(frappe.db.get_value("Sales Order", order, cart.NOTE), "no_resend_update")
+		self.assertEqual(len(self.sent), 1)
+		self.assertEqual(self.client.named("dispatch"), [])
+
+	def test_an_order_that_cannot_be_encrypted_or_is_too_big_is_marked_and_the_owner_is_told(self):
+		for word, patcher in (
+			("encrypt", patch.object(automatic, "encrypt", side_effect=RuntimeError("secret detail"))),
+			("blob_size", patch.object(automatic, "MAX_BLOB", 10)),
+		):
+			with self.subTest(word):
+				self.sent.clear()
+				order = self.paid(f"tsth-{word}".replace("_", "-"))
+				with patcher:
+					self.assertEqual(handover.handover(order), "unknown")
+				self.assertEqual(self.hosting_state(order), "unknown")
+				self.assertEqual(frappe.db.get_value("Sales Order", order, cart.NOTE), word)
+				self.assertEqual(len(self.sent), 1)
+				row = self.run_row(order)
+				self.assertEqual((row[cart.RUN_STATE] or "", row[cart.DISPATCHES]), ("", 0))
+				self.assertEqual(self.client.named("dispatch"), [])
+				self.assertNotIn("secret detail", json.dumps(self.sent, default=str))
+
+
+class TestRacesWithTheOwner(AutomaticCase):
+	def started(self):
+		order = self.paid()
+		handover.handover(order)
+		return order
+
+	def test_an_owners_mark_in_the_middle_of_a_look_stops_every_write_and_every_mail(self):
+		order = self.started()
+		self.client.script = {"get_run": [("completed", "failure")]}
+		self.client.hooks["get_run"] = lambda: handover.mark(order, "done")
+
+		automatic.poll(self.later(1))
+
+		self.assertEqual(self.hosting_state(order), "done")
+		self.assertEqual(self.sent, [])
+		self.assertNotEqual(self.run_row(order)[cart.RUN_STATE], "failure")
+
+	def test_the_button_again_in_the_middle_of_the_timeout_leaves_a_clean_order_and_no_mail(self):
+		order = self.started()
+		self.client.script = {"get_run": [("in_progress", "")]}
+
+		def owner():
+			handover.mark(order, "failed", "x")
+			handover.requeue(order)
+
+		self.client.hooks["get_run"] = owner
+		automatic.poll(self.later(40))  # the run is late: the poll is about to hand the order to the owner
+
+		self.assertEqual(self.hosting_state(order), "paid")
+		row = self.run_row(order)
+		self.assertEqual((row[cart.RUN_STATE] or "", row[cart.RUN_ID]), ("", None))
+		self.assertEqual(self.sent, [])
+		self.client.hooks.clear()
+		self.assertEqual(handover.handover(order), "started")  # not "already_sent" with no run
+		self.assertEqual(len(self.client.named("dispatch")), 2)
+
+	def test_the_end_of_the_run_and_the_state_of_the_order_are_written_together(self):
+		order = self.started()
+		self.client.script = {"get_run": [("completed", "failure")]}
+
+		automatic.poll(self.later(1))
+
+		row = self.run_row(order)
+		self.assertEqual(
+			(row[cart.STATE], row[cart.RUN_STATE], row[cart.POLL_AT]), ("failed", "failure", None)
+		)
+		self.assertEqual(len(self.sent), 1)  # one note: a second look finds nothing
+		automatic.poll(self.later(5))
+		self.assertEqual(len(self.sent), 1)
+
+
+class TestLeaseOfARow(AutomaticCase):
+	def test_the_lease_of_a_row_starts_when_the_row_is_taken_not_when_the_poll_started(self):
+		first = self.paid("tsth-one")
+		second = self.paid("tsth-two")
+		for order in (first, second):
+			handover.handover(order)
+		frappe.db.set_value("Sales Order", first, cart.POLL_AT, state.now() - timedelta(minutes=2))
+		frappe.db.set_value("Sales Order", second, cart.POLL_AT, state.now() - timedelta(minutes=1))
+		frappe.db.commit()
+		clock = [state.now()]
+		seen = {}
+
+		def slow_look():
+			clock[0] = clock[0] + timedelta(minutes=10)  # one look takes ten minutes
+			seen[len(seen)] = frappe.db.get_value("Sales Order", second, cart.POLL_AT)
+
+		self.client.hooks["get_run"] = slow_look
+		with patch.object(state, "now", lambda: clock[0]):
+			automatic.poll(clock[0])
+
+		# when the second row was taken the clock was ten minutes later: its lease reaches past that moment
+		self.assertGreater(
+			seen[1],
+			clock[0]
+			- timedelta(minutes=10)
+			+ timedelta(seconds=automatic.POLL_LEASE_SECONDS)
+			- timedelta(seconds=1),
+		)
+
+
+class TestRedirectsAndPaths(FrappeTestCase):
+	def test_the_token_never_follows_a_redirect_and_a_redirect_is_an_error(self):
+		seen = {}
+
+		class Answer:
+			status_code = 302
+			content = b""
+
+			def json(self):
+				return {}
+
+		def request(method, url, **kwargs):
+			seen.update(kwargs)
+			return Answer()
+
+		with patch("requests.request", request):
+			client = github.Client(TOKEN, REPO, "deploy-tenant.yml")
+			with self.assertRaises(github.GitHubError) as caught:
+				client.get_run("1")
+
+		self.assertIs(seen["allow_redirects"], False)
+		self.assertEqual(caught.exception.status, 302)
+		self.assertNotIn(TOKEN, str(caught.exception))
+
+	def test_a_repository_or_a_workflow_with_a_path_trick_is_refused_by_the_client_the_settings_and_the_job(
+		self,
+	):
+		for bad in (
+			"../x/y",
+			"a/..",
+			"a/b/c",
+			"a/.b",
+			".a/b",
+			"a b/c",
+			"a/b?x=1",
+			"a/b#c",
+			"",
+			"a//b",
+			"a/b/..",
+			"a..b/c",
+		):
+			self.assertFalse(github.valid_repository(bad), bad)
+		for bad in (
+			"../x.yml",
+			"a/../b.yml",
+			".x.yml",
+			"a..b.yml",
+			"deploy-tenant",
+			"a b.yml",
+			"a/b.yml",
+			"x.yml?a",
+		):
+			self.assertFalse(github.valid_workflow(bad), bad)
+		self.assertTrue(github.valid_repository("tasmail/fossdoc-infra"))
+		self.assertTrue(github.valid_workflow("deploy-tenant.yml"))
+		with self.assertRaises(github.GitHubError):
+			github.Client(TOKEN, "../x/y", "deploy-tenant.yml")
+		for field, value in (("host_repository", "a/.."), ("host_workflow", "a..b.yml")):
+			doc = frappe.get_doc("Hosting Settings")
+			doc.set(field, value)
+			with self.subTest(field=field), self.assertRaises(frappe.ValidationError):
+				doc.save()
+		with patch.object(automatic, "client_factory", None), patch.object(automatic, "token", lambda: "t"):
+			self.assertFalse(
+				automatic.configured(
+					{
+						"order_public_key": store.default_of("order_public_key"),
+						"host_repository": "a/..",
+						"host_workflow": "d.yml",
+					}
+				)
+			)

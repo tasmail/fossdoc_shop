@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from fossdoc_shop.hosting import automatic, namecheck
+from fossdoc_shop.hosting import automatic, github, namecheck
 from fossdoc_shop.hosting.store import (
 	DEFAULT_ATTENTION_HOURS,
 	DEFAULT_HANDOVER_ATTEMPTS,
@@ -47,22 +47,19 @@ class HostingSettings(Document):
 	def check_automatic_values(self):
 		"""The values of the automatic transport are checked when they are saved, so a typo is found here and not at the
 		first paid order."""
-		for name, pattern in (
-			("host_repository", r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"),
-			("host_workflow", r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml"),
+		# a field that was never set (None) keeps its default: only a value that is there is trimmed and checked
+		for name, valid in (
+			("host_repository", github.valid_repository),
+			("host_workflow", github.valid_workflow),
+			("order_public_key", automatic.valid_public_key),
+			("failure_mail", lambda value: bool(re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", value))),
 		):
-			value = (self.get(name) or "").strip()
+			if self.get(name) is None:
+				continue
+			value = self.get(name).strip()
 			self.set(name, value)
-			if value and not re.fullmatch(pattern, value):
+			if value and not valid(value):
 				frappe.throw(
-					_("Неправильне значення поля «{0}».").format(self.meta.get_label(name)),
+					_("Неправильне значення поля «{0}».").format(_(self.meta.get_label(name))),
 					frappe.ValidationError,
 				)
-		key = (self.order_public_key or "").strip()
-		self.order_public_key = key
-		if key and not automatic.valid_public_key(key):
-			frappe.throw(_("Публічний ключ замовлення має бути у форматі age1..."), frappe.ValidationError)
-		mail = (self.failure_mail or "").strip()
-		self.failure_mail = mail
-		if mail and not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", mail):
-			frappe.throw(_("Неправильна адреса для повідомлень про збої."), frappe.ValidationError)

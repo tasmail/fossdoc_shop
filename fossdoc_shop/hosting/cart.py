@@ -48,6 +48,7 @@ PAID_AT = "hosting_paid_at"  # the moment of the payment, UTC (the rental licenc
 NOTE = "hosting_note"  # the last reason of a failure or of the owner's mark: a code or a short text, no addresses
 # the run of the automatic transport (the workflow run at the hosting that makes this order's server)
 RUN_ID = "hosting_run_id"
+OLD_RUN_ID = "hosting_old_run_id"  # the run of the earlier send of the order (kept at GitHub), never taken for the new one
 RUN_URL = "hosting_run_url"  # the page of the run at GitHub: no secret in it
 RUN_STATE = "hosting_run_state"
 RUN_AT = "hosting_run_at"  # when the dispatch was claimed: the 30 minutes of the run count from it
@@ -73,6 +74,7 @@ CONTROL_FIELDS = (
 	PAID_AT,
 	NOTE,
 	RUN_ID,
+	OLD_RUN_ID,
 	RUN_URL,
 	RUN_STATE,
 	RUN_AT,
@@ -203,11 +205,19 @@ def ensure_fields():
 			"no_copy": 1,
 		},
 		{
+			"fieldname": OLD_RUN_ID,
+			"fieldtype": "Data",
+			"label": "Hosting run id of the earlier send",
+			"insert_after": RUN_ID,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
 			"fieldname": RUN_URL,
 			"fieldtype": "Data",
 			"label": "Hosting run page",
 			"options": "URL",
-			"insert_after": RUN_ID,
+			"insert_after": OLD_RUN_ID,
 			"read_only": 1,
 			"no_copy": 1,
 		},

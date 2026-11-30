@@ -34,6 +34,17 @@ SETTING_FIELDS = (
 )
 
 
+DEFAULTED = ("order_public_key", "host_repository", "host_workflow", "failure_mail", "reserved_names")
+
+
+def forget_defaulted_settings():
+	"""A save of the settings writes every field; the fields that have a default of the DocType go back to "never saved",
+	so that the next test sees the default and not a leftover."""
+	frappe.db.sql("DELETE FROM tabSingles WHERE doctype = %s AND field IN %s", (SETTINGS, DEFAULTED))
+	frappe.db.commit()
+	frappe.clear_cache(doctype=SETTINGS)
+
+
 def make_user(email):
 	if not frappe.db.exists("User", email):
 		frappe.get_doc(
@@ -125,6 +136,7 @@ class HostedCase(FrappeTestCase):
 		self.clean()
 		for field, value in self.settings_before.items():
 			frappe.db.set_single_value(SETTINGS, field, value)
+		forget_defaulted_settings()
 		frappe.clear_cache(doctype=SETTINGS)
 		frappe.db.commit()
 
