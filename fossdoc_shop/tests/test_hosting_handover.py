@@ -8,7 +8,7 @@ from unittest.mock import patch
 import frappe
 
 from fossdoc_shop.hosting import api, cart, handover, package, state, transport
-from fossdoc_shop.tests.hosting_case import ADMIN, IMAGE, OTHER, RENTAL, WEB, HostedCase, run_threads
+from fossdoc_shop.tests.hosting_case import ADMIN, OTHER, RENTAL, HostedCase, run_threads
 from fossdoc_shop.tests.hosting_fakes import FakeTransport
 
 
@@ -174,7 +174,7 @@ class TestManualHandover(HostedCase):
 		order = self.paid()
 		handover.handover(order)
 
-		made = package.build(order, "node1", image_tag=IMAGE, web_tag=WEB)
+		made = package.build(order, "node1")
 
 		from fossdoc_shop import licensing
 
@@ -277,6 +277,33 @@ class TestManualHandover(HostedCase):
 		self.assertEqual(self.domain("tsth-fresh"), {"status": "ordered", "first_order": order})
 		self.assertEqual(self.domain("tsth-acme")["status"], "blocked")  # never offered again
 		self.assertEqual(len(self.jobs("handover.handover")), 2)
+
+	def refused_order(self):
+		order = self.paid()
+		handover.handover(order)
+		handover.mark(order, "refused", "exists on the host")
+		return order
+
+	def test_the_new_name_of_a_refused_order_is_checked_against_the_reserved_list_and_the_dns(self):
+		order = self.refused_order()
+		self.dns["tsth-busy"] = "taken"
+
+		self.assertEqual(handover.choose_name(order, "forum"), "taken")  # the list of the settings
+		with self.assertRaises(frappe.ValidationError):
+			handover.choose_name(order, "admin")  # a name of the hosting breaks the rules before the lists
+		self.assertEqual(handover.choose_name(order, "tsth-busy"), "taken")  # it answers in DNS
+		self.assertEqual(self.dns_calls, ["tsth-busy.fossdoc.com"])  # reserved names ask no DNS
+		self.assertEqual(self.hosting_state(order), "refused")  # nothing was claimed
+		self.assertFalse(frappe.db.exists("Hosted Domain", "tsth-busy"))
+
+	def test_a_new_name_whose_dns_lookup_failed_is_kept_and_marked_for_the_owner(self):
+		order = self.refused_order()
+		self.dns["tsth-fresh"] = "unknown"
+
+		self.assertEqual(handover.choose_name(order, "tsth-fresh"), "ok")
+
+		self.assertEqual(frappe.db.get_value("Hosted Domain", "tsth-fresh", "dns_check"), "unknown")
+		self.assertEqual(self.hosting_state(order), "paid")
 
 	def test_a_name_refused_by_the_host_itself_is_not_blocked_by_the_shop(self):
 		order = self.paid()
@@ -618,10 +645,11 @@ class TestFakeTransport(FakeMixin, HostedCase):
 		made = package.build(order)
 		self.assertEqual(sorted(fake.inbox), sorted([made.licence_name, "tsth-acme.fossdoc.com.json"]))
 		self.assertRegex(made.licence_name, r"^l-tsth-acme-[0-9a-f]{12}\.xml$")
-		self.assertEqual(self.jobs("ready_mail.deliver"), [])  # a dispatch alone never means done
 		handover.apply_result(order, "done", frappe.db.get_value("Sales Order", order, cart.ATTEMPT))
 		self.assertEqual(self.hosting_state(order), "done")
-		self.assertEqual(len(self.jobs("ready_mail.deliver")), 1)
+		self.assertFalse(
+			[m for m, _ in self.enqueued if "ready" in m]
+		)  # the host mails the buyer: the shop sends nothing
 
 	def test_the_inputs_of_the_launch_carry_names_and_words_and_no_address_or_content(self):
 		fake = self.use_fake()
@@ -633,9 +661,9 @@ class TestFakeTransport(FakeMixin, HostedCase):
 		self.assertNotIn(ADMIN, text)
 		self.assertNotIn("Acme", text)
 		self.assertNotIn("<", text)  # no XML
-		self.assertEqual(sorted(inputs), ["action", "domain", "image_tag", "licence_file", "web_tag"])
+		self.assertEqual(sorted(inputs), ["action", "domain", "licence_file", "order_ref"])
 		self.assertEqual(inputs["domain"], "tsth-acme.fossdoc.com")
-		self.assertEqual((inputs["image_tag"], inputs["web_tag"]), (IMAGE, WEB))
+		self.assertEqual((inputs["action"], inputs["order_ref"]), ("deploy", order))
 
 	def test_a_clear_failure_of_prepare_is_tried_again_with_the_attempt_one_higher_and_nothing_is_launched(
 		self,
@@ -769,7 +797,7 @@ class TestLostNameLetter(HostedCase):
 				self.assertEqual(self.hosting_state(order), "name_lost")
 				self.assertEqual(len(sent), 1)
 				self.assertIn(expected, sent[0]["message"])
-				self.assertNotIn("is being prepared", sent[0]["message"])
+				self.assertNotIn("is being created", sent[0]["message"])
 				self.assertNotIn("готується", sent[0]["message"])
 				self.assertIn(order, sent[0]["message"])  # the link to the order page
 				self.assertEqual(sent[0]["recipients"], [ADMIN])
@@ -780,5 +808,5 @@ class TestLostNameLetter(HostedCase):
 		sent = self.paid_letter(order, "en")
 
 		self.assertEqual(self.hosting_state(order), "paid")
-		self.assertIn("Your server is being prepared", sent[0]["message"])
+		self.assertIn("Your server is being created", sent[0]["message"])
 		self.assertNotIn("no longer available", sent[0]["message"])

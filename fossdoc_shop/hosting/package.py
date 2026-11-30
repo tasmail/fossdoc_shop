@@ -1,10 +1,11 @@
-"""The package of a hand-over (plan 4.3): the files and the values that the host's `deploy-tenant` really takes.
+"""The package of a hand-over (plan 4.3), the MANUAL way: the files and the values that the host's `deploy-tenant`
+takes when the owner puts the files into the inbox of the host by hand (the fallback while the automatic transport is off).
 
-The contract is `docs/tenant-shop-handover.md` of the hosting repository. The workflow has only these inputs: `action`
-(`deploy` or `remove`), `domain`, `licence_file`, `image_tag`, `web_tag`, `confirm_domain` and `debug`. For a `deploy`
-`image_tag` and `web_tag` are required (40 hexadecimal characters) and `confirm_domain` must stay empty. There is no
-input for the init file (the host reads `<domain>.json` from its inbox), no `order_ref`, no `update-licence`: a new
-licence of a server that exists is a manual `deploy` with the new licence file and the tags the server runs now.
+The contract is `docs/tenant-shop-handover.md` of the hosting repository. The shop supplies the `domain`, the licence
+(`licence_file`: the NAME of a file in the inbox) and, for a new tenant, the init file `<domain>.json` with the e-mail
+of the buyer. The shop has no input, no field and no duty about the version of the server: the hosting decides it. A
+new licence of a server that exists is the action `update-licence` with the new licence file and no init file.
+`confirm_domain` must stay empty for both and is never built here.
 
 `build_package` is pure Python (no Frappe) and is tested on the names, the sizes and the JSON. `build` reads the order.
 Nothing here prints a file or an address: a `Package` has no readable repr of its contents, errors carry a code and
@@ -20,18 +21,16 @@ from xml.etree import ElementTree
 
 from fossdoc_shop.hosting import validate
 
-DEPLOY = (
-	"deploy"  # the only action that the shop starts; `remove` is the owner's own act and is never built here
-)
+DEPLOY = "deploy"  # a new name: the init file and the licence
+UPDATE_LICENCE = "update-licence"  # a new licence of a server that exists (the top-up): the licence only
+# `remove` is the owner's own act and is never built here
 INBOX = "/srv/fossdoc/inbox"  # on the host, owned by runner:runner, mode 0700
 STAGING = "fd-incoming"  # a directory of the owner (mode 0700) on the host where the files wait: they hold an e-mail
 REPOSITORY = "tasmail/fossdoc-infra"
 WORKFLOW = "deploy-tenant.yml"
 FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")  # the rule of the host for a file in the inbox
 HOST_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,99}")
-TAG = re.compile(
-	r"[0-9a-f]{40}"
-)  # image_tag and web_tag: a full commit sha, lower case, as the guard of the host
+ORDER_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # the rule of the host for `order_ref`
 MAX_LICENCE = 64 * 1024
 MAX_INIT = 4 * 1024
 HASH_LENGTH = 12
@@ -39,9 +38,6 @@ OWNER_MIN = (
 	2  # LicenseOwner names the main department of the server: 2 to 100 characters, no control character
 )
 OWNER_MAX = 100
-# what stands in a command of an extension instead of a tag: the server keeps the images it runs now
-CURRENT_IMAGE_TAG = "REPLACE_WITH_CURRENT_IMAGE_TAG"
-CURRENT_WEB_TAG = "REPLACE_WITH_CURRENT_WEB_TAG"
 
 FILE_MODE_NOTE = (
 	f"Put both files into the inbox {INBOX} of the host as the host's own example does: owner runner, group runner, "
@@ -57,17 +53,25 @@ RESULT_GUIDE = (
 		"started",
 		(
 			"The run is queued or running (status queued or in_progress). The run name is "
-			"'deploy-tenant PRODUCTION deploy <domain>': find it by the domain."
+			"'deploy-tenant PRODUCTION <action> <domain> <order_ref>': find it by the domain."
 		),
 	),
-	("done", "The run is green and its RESULT line (see below) says RESULT ok."),
+	(
+		"done",
+		(
+			"Mark done only when the run is green, its RESULT line says RESULT ok AND the job summary (or the end of "
+			"the RESULT line) shows welcome=sent: the HOST mails the buyer, the shop sends nothing. With "
+			"welcome=failed the tenant works but the buyer was not told: start the deploy of the same domain again, "
+			"it sends the mail again; mark done after welcome=sent."
+		),
+	),
 	(
 		"refused",
 		(
 			"The RESULT line says refused (phase preflight or dump, or phase=- for a refusal before the phases): "
 			"nothing was changed. Mark refused only when the reason is the NAME itself (a reserved name, a DNS "
 			"record that points elsewhere, a name that belongs to another tenant): the customer is then asked to "
-			"choose another address. When the reason is one of our inputs (a missing image tag, a licence or init "
+			"choose another address. When the reason is one of our inputs (a licence or init "
 			"file that is missing or rejected, a licence that another tenant uses), fix it and start the same run "
 			"again: do not mark anything."
 		),
@@ -85,7 +89,7 @@ RESULT_GUIDE = (
 		(
 			"A run that failed in the guard (a bad input shape, not main) has no RESULT line at all and changed "
 			"nothing: fix the input and start again, mark nothing. The log also holds comment lines that mention "
-			"RESULT; only a line of the form 'RESULT ok|refused|failed action=deploy domain=<domain> phase=<p> "
+			"RESULT; only a line of the form 'RESULT ok|refused|failed action=<action> domain=<domain> phase=<p> "
 			"exit=<n>' with your domain counts, and the last such line is the result. The line 'summary mail: ... "
 			"RESULT sent' is the mail step and is not the result."
 		),
@@ -105,10 +109,6 @@ class PackageError(Exception):
 	def __init__(self, code: str):
 		super().__init__(code)
 		self.code = code
-
-
-def valid_tag(value) -> bool:
-	return isinstance(value, str) and TAG.fullmatch(value) is not None
 
 
 def licence_owner(licence: bytes) -> str | None:
@@ -134,7 +134,7 @@ def owner_problem(owner: str | None) -> bool:
 
 @dataclass(frozen=True)
 class Package:
-	order_ref: str  # for the shop's own records and tests: the host has no such input
+	order_ref: str  # the id of the order: an optional input of the host (the run name, the audit line)
 	subdomain: str
 	action: str
 	host: str  # the host that the owner copies the files to (ssh); not an input of the workflow
@@ -142,8 +142,6 @@ class Package:
 	licence: bytes = field(repr=False)
 	init_name: str | None = None
 	init: bytes | None = field(default=None, repr=False)
-	image_tag: str = ""
-	web_tag: str = ""
 	extension: bool = False  # the order of a name that is already deployed: a new licence for the same server
 
 	@property
@@ -155,34 +153,18 @@ class Package:
 		"""The name that the host gives to the main department: the LicenseOwner of the licence file."""
 		return licence_owner(self.licence)
 
-	def tags(self) -> tuple[str, str]:
-		"""The two tags of the command. A new server takes the tags of the settings; an extension must keep the images
-		that the server runs now, so it never takes the tags of the settings."""
-		if self.extension:
-			return CURRENT_IMAGE_TAG, CURRENT_WEB_TAG
-		return self.image_tag, self.web_tag
-
-	def missing_tags(self) -> list[str]:
-		"""The inputs that cannot be filled: empty for an extension (the owner types the current tags)."""
-		if self.extension:
-			return []
-		return [
-			name
-			for name, value in (("image_tag", self.image_tag), ("web_tag", self.web_tag))
-			if not valid_tag(value)
-		]
-
 	def inputs(self) -> dict:
-		"""The inputs of `deploy-tenant` for a deploy: names and words only. `confirm_domain` is left out on purpose
-		(it must be empty for a deploy) and so is `debug` (false by default)."""
-		image_tag, web_tag = self.tags()
-		return {
+		"""The inputs of `deploy-tenant`: names and words only. `confirm_domain` is left out on purpose (it must be empty
+		for these actions), so is `debug`. `order_ref` is the id of the order, in the run name; it is left out when it
+		does not fit the rule of the host."""
+		values = {
 			"action": self.action,
 			"domain": self.domain,
 			"licence_file": self.licence_name,
-			"image_tag": image_tag if self.extension or valid_tag(image_tag) else "",
-			"web_tag": web_tag if self.extension or valid_tag(web_tag) else "",
 		}
+		if ORDER_REF.fullmatch(self.order_ref or ""):
+			values["order_ref"] = self.order_ref
+		return values
 
 	def sizes(self) -> dict:
 		return {
@@ -197,10 +179,8 @@ class Package:
 			**({self.init_name: self.init} if self.init_name and self.init is not None else {}),
 		}
 
-	def workflow_command(self) -> str | None:
-		"""The line that starts the run; None while a tag is missing (never a broken command)."""
-		if self.missing_tags():
-			return None
+	def workflow_command(self) -> str:
+		"""The line that starts the run."""
 		return f"gh workflow run {WORKFLOW} -R {REPOSITORY} --ref main " + " ".join(
 			f"-f {key}={value}" for key, value in self.inputs().items()
 		)
@@ -220,9 +200,7 @@ class Package:
 			f"scp {' '.join(names)} {host}:{STAGING}/",
 			f"ssh {host} 'cd {STAGING} && {install} && rm -f {' '.join(names)}'",
 		]
-		workflow = self.workflow_command()
-		if workflow:
-			lines.append(workflow)
+		lines.append(self.workflow_command())
 		return lines
 
 
@@ -245,8 +223,6 @@ def build_package(
 	licence: bytes,
 	host: str = "",
 	new_name: bool = True,
-	image_tag: str = "",
-	web_tag: str = "",
 ) -> Package:
 	"""The package of an order. The values are checked again here (a manual order never went through the cart).
 
@@ -279,19 +255,17 @@ def build_package(
 	return Package(
 		order_ref=order_ref,
 		subdomain=subdomain,
-		action=DEPLOY,
+		action=DEPLOY if new_name else UPDATE_LICENCE,
 		host=host or "",
 		licence_name=licence_name,
 		licence=licence,
 		init_name=init_name,
 		init=init,
-		image_tag=image_tag if valid_tag(image_tag) else "",
-		web_tag=web_tag if valid_tag(web_tag) else "",
 		extension=not new_name,
 	)
 
 
-def build(order: str, host: str = "", issue: bool = True, image_tag: str = "", web_tag: str = "") -> Package:
+def build(order: str, host: str = "", issue: bool = True) -> Package:
 	"""The package of the Sales Order from its stored values, the frozen administrator e-mail and the licence file
 	that the payment attached (with `issue` the file is made now when the payment could not make it, from the stored
 	payment time; a read-only caller, such as a page that is fetched with GET, passes `issue=False`)."""
@@ -329,6 +303,4 @@ def build(order: str, host: str = "", issue: bool = True, image_tag: str = "", w
 		licence=content,
 		host=host,
 		new_name=new_name,
-		image_tag=image_tag,
-		web_tag=web_tag,
 	)

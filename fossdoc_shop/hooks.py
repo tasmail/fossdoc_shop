@@ -16,7 +16,6 @@ jinja = {
 		"fossdoc_shop.licensing.license_info",
 		"fossdoc_shop.downloads.download_links",
 		"fossdoc_shop.payment.payment_order",
-		"fossdoc_shop.hosting.ready_mail.ready_info",
 	]
 }
 
@@ -25,14 +24,12 @@ after_install = [
 	"fossdoc_shop.hosting.cart.ensure_fields",
 	"fossdoc_shop.setup.ensure_calculation_mail",
 	"fossdoc_shop.setup.ensure_payment_mail",
-	"fossdoc_shop.setup.ensure_server_ready_mail",
 ]
 after_migrate = [
 	"fossdoc_shop.orders.ensure_item_fields",
 	"fossdoc_shop.hosting.cart.ensure_fields",
 	"fossdoc_shop.setup.ensure_calculation_mail",
 	"fossdoc_shop.setup.ensure_payment_mail",
-	"fossdoc_shop.setup.ensure_server_ready_mail",
 	"fossdoc_shop.rates.refresh",
 ]
 

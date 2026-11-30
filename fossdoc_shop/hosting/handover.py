@@ -18,7 +18,7 @@ The rules, in the order the code applies them:
 import frappe
 from frappe import _
 
-from fossdoc_shop.hosting import cart, package, ready_mail, reservation, state, store, transport, validate
+from fossdoc_shop.hosting import cart, namecheck, package, reservation, state, store, transport, validate
 
 JOB_TIMEOUT = 300
 # the results that a transport or the owner reports
@@ -149,7 +149,7 @@ def handover(order: str) -> str:
 
 def _handover(order: str, attempt: int, config: dict) -> str:
 	try:
-		made = package.build(order, config["host"], image_tag=config["image_tag"], web_tag=config["web_tag"])
+		made = package.build(order, config["host"])
 	except package.PackageError as error:
 		frappe.db.rollback()
 		result = release(order, attempt, error.code, config)
@@ -262,7 +262,6 @@ def apply_result(
 	if moved and result == DONE:
 		subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
 		tombstone(order, subdomain)
-		ready_mail.enqueue_ready(order)
 	if moved:
 		state.comment(order, f"Hosting: {result}" + (f" ({reason})" if by_owner and reason else ""))
 	return moved
@@ -315,6 +314,9 @@ def choose_name(order: str, subdomain: str) -> str:
 			),
 			frappe.ValidationError,
 		)
+	verdict = namecheck.check(subdomain, store.settings()["reserved_names"])
+	if verdict in (namecheck.RESERVED, namecheck.TAKEN):
+		return "taken"
 	with order_lock(order) as got:
 		if not got:
 			frappe.throw(_("Зачекайте і спробуйте ще раз."), frappe.ValidationError)
@@ -340,6 +342,7 @@ def choose_name(order: str, subdomain: str) -> str:
 		)
 		if outcome.kind != reservation.DONE:
 			return "taken"
+		store.set_dns_check(subdomain, verdict == namecheck.UNKNOWN)
 		moved = state.move(
 			order,
 			"paid",
@@ -377,8 +380,7 @@ def order_lock(order: str, seconds: int = 10):
 
 def retry() -> dict:
 	"""Every 5 minutes: the paid orders and the `handing_over` orders whose lease ran out go through `handover` again
-	(the claim decides who runs), a ready mail that was stuck in `sending` is called failed, and a finished order whose
-	ready mail was never started is started."""
+	(the claim decides who runs)."""
 	at = state.now()
 	orders = frappe.db.sql(
 		"SELECT name FROM `tabSales Order` WHERE IFNULL(hosting_state, '') = 'paid'"
@@ -388,4 +390,4 @@ def retry() -> dict:
 	)
 	for order in orders:
 		enqueue_handover(order)
-	return {"handover": len(orders), **ready_mail.retry(at)}
+	return {"handover": len(orders)}

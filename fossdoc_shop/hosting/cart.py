@@ -40,17 +40,14 @@ STATES = (
 
 # The fields that only the app moves (always with a database update, never with a save of the document) and that
 # only the Sales Order has. A stale copy of the document that is saved later must not write an old value back
-# (a lease, an attempt number, a mail that was sent), so `freeze` puts the stored value back into the document.
+# (a lease, an attempt number), so `freeze` puts the stored value back into the document.
 INSTANCE = "hosting_instance"  # "", suspended or removed: the owner's marks about a server that is done
 ATTEMPT = "hosting_attempt"
 LEASE = "hosting_lease_until"
 PAID_AT = "hosting_paid_at"  # the moment of the payment, UTC (the rental licence counts its term from it)
 NOTE = "hosting_note"  # the last reason of a failure or of the owner's mark: a code or a short text, no addresses
-READY_STATE = "hosting_ready_state"
-READY_UNTIL = "hosting_ready_until"
 INSTANCES = ("suspended", "removed")
-READY_STATES = ("none", "sending", "sent", "failed")
-CONTROL_FIELDS = (INSTANCE, ATTEMPT, LEASE, PAID_AT, NOTE, READY_STATE, READY_UNTIL)
+CONTROL_FIELDS = (INSTANCE, ATTEMPT, LEASE, PAID_AT, NOTE)
 
 
 def ensure_fields():
@@ -153,23 +150,6 @@ def ensure_fields():
 			"fieldtype": "Small Text",
 			"label": "Hand-over note",
 			"insert_after": "hosting_control_column",
-			"read_only": 1,
-			"no_copy": 1,
-		},
-		{
-			"fieldname": READY_STATE,
-			"fieldtype": "Select",
-			"options": "\n" + "\n".join(READY_STATES),
-			"label": "Ready e-mail",
-			"insert_after": NOTE,
-			"read_only": 1,
-			"no_copy": 1,
-		},
-		{
-			"fieldname": READY_UNTIL,
-			"fieldtype": "Datetime",
-			"label": "Ready e-mail lease until",
-			"insert_after": READY_STATE,
 			"read_only": 1,
 			"no_copy": 1,
 		},

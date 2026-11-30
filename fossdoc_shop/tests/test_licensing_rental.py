@@ -186,6 +186,44 @@ class TestRentalDocument(FrappeTestCase):
 			digest, base64.b64encode(hashlib.sha1(etree.tostring(self.root, method="c14n")).digest()).decode()
 		)
 
+	def test_the_licence_that_is_signed_says_uk_ua_in_info_and_the_signature_covers_it(self):
+		# the hosting reads the language once, when the database of a tenant is made: it cannot be fixed afterwards
+		self.assertEqual(
+			[e.text for e in self.root.iter("{*}Localization")], ["uk-UA"]
+		)  # exactly one, with this text
+		self.assertEqual(self.root.find("l:Info/l:Localization", NS).text, licensing.LOCALIZATION)
+		self.assertIn(b"<Localization>uk-UA</Localization>", self.data.replace(b"\r", b""))
+
+	def test_a_document_without_the_language_gets_it_before_it_is_signed_and_the_signature_still_holds(self):
+		from unittest.mock import patch
+
+		original = licensing.build_document
+
+		def without_language(spec, license_id):
+			root = original(spec, license_id)
+			info = root.find(f"{{{licensing.LICENSE_NS}}}Info")
+			info.remove(info.find(f"{{{licensing.LICENSE_NS}}}Localization"))
+			return root
+
+		with patch.object(licensing, "build_document", without_language):
+			data = licensing.generate(self.spec, self.key, "6f6a1c2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b")
+		root = parse(data)
+
+		self.assertEqual(root.findtext("l:Info/l:Localization", namespaces=NS), "uk-UA")
+		self.assertEqual(
+			info_names(root)[:5], ["Commercial", "LicenseOwner", "ExpireDate", "Localization", "Version"]
+		)
+		self.assertEqual(data, self.data)  # the same bytes as a document that had it from the start
+		# an empty element is filled in, a language that is set is not changed
+		empty = licensing.build_document(self.spec, "id-1")
+		empty.find("l:Info/l:Localization", NS).text = ""
+		self.assertTrue(licensing.ensure_localization(empty, self.spec))
+		self.assertEqual(empty.findtext("l:Info/l:Localization", namespaces=NS), "uk-UA")
+		kept = licensing.build_document(self.spec, "id-1")
+		kept.find("l:Info/l:Localization", NS).text = "en-US"
+		self.assertFalse(licensing.ensure_localization(kept, self.spec))
+		self.assertEqual(kept.findtext("l:Info/l:Localization", namespaces=NS), "en-US")
+
 	def test_the_demo_and_the_purchase_are_not_affected_by_the_profile(self):
 		demo = licensing.Spec(
 			owner="x", users=1, version="7.4", tags=["History"], expires=datetime(2027, 1, 1, 0, 0, 0)
@@ -418,6 +456,8 @@ class TestHostedRentalOrder(FakeSettingsMixin, FrappeTestCase):
 
 		after = datetime.now(timezone.utc).replace(tzinfo=None)
 		self.assertTrue(name)
+		self.assertEqual(self.licence(name).findtext("l:Info/l:Localization", namespaces=NS), "uk-UA")
+		self.assertEqual(self.licence(name).findtext("l:Info/l:LicenseOwner", namespaces=NS), "ТОВ Акме")
 		file = frappe.get_doc("File", name)
 		self.assertEqual((file.file_name, file.is_private), (licensing.LICENSE_FILE, 1))
 		self.assertEqual(licensing.issued_file(order.name), name)  # what the hand-over will find

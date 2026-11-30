@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 import frappe
 
-from fossdoc_shop.hosting import reservation
+from fossdoc_shop.hosting import namecheck, reservation
 
 DOCTYPE = "Hosted Domain"
 SETTINGS = "Hosting Settings"
@@ -15,14 +15,6 @@ MAX_RENTAL_MONTHS = 36  # the upper bound of the term of one rental licence
 DEFAULT_HANDOVER_ATTEMPTS = 5
 DEFAULT_ATTENTION_HOURS = 24
 _COLUMNS = ("status", "expires_at", "account", "org_name", "admin_email", "customer", "first_order")
-
-
-def _tag(value) -> str:
-	"""A tag of the settings as the host takes it (40 lower-case hex characters), or "" when it is empty or not valid."""
-	from fossdoc_shop.hosting import package
-
-	value = (value or "").strip()
-	return value if package.valid_tag(value) else ""
 
 
 def settings() -> dict:
@@ -37,8 +29,7 @@ def settings() -> dict:
 		),
 		"transport": (get(SETTINGS, "transport") or "manual").strip(),
 		"host": (get(SETTINGS, "host") or "").strip(),
-		"image_tag": _tag(get(SETTINGS, "image_tag")),
-		"web_tag": _tag(get(SETTINGS, "web_tag")),
+		"reserved_names": namecheck.parse_names(get(SETTINGS, "reserved_names")),
 		"max_attempts": max(int(get(SETTINGS, "handover_attempts") or DEFAULT_HANDOVER_ATTEMPTS), 1),
 		"attention_hours": max(int(get(SETTINGS, "attention_hours") or DEFAULT_ATTENTION_HOURS), 1),
 	}
@@ -110,3 +101,8 @@ def release(name: str, account: str, now) -> None:
 		"account": account,
 	}:
 		frappe.db.set_value(DOCTYPE, name, "expires_at", now, update_modified=True)
+
+
+def set_dns_check(name: str, unknown: bool) -> None:
+	"""Remember that the live DNS check of the name could not be made (`unknown`), or clear the mark."""
+	frappe.db.set_value(DOCTYPE, name, "dns_check", "unknown" if unknown else "", update_modified=False)

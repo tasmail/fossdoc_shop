@@ -130,15 +130,15 @@ class TestPaymentMail(FrappeTestCase):
 		message = frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message")
 		expected = {
 			"uk": (
-				"Оплату отримано. Ваш сервер готується; ми надішлемо лист, коли він буде готовий.",
+				"Оплату отримано. Ваш сервер створюється; FossDoc надішле вам лист, коли він буде готовий.",
 				"Адреса вашого сервера:",
 			),
 			"ru": (
-				"Оплата получена. Ваш сервер готовится; мы отправим письмо, когда он будет готов.",
+				"Оплата получена. Ваш сервер создаётся; FossDoc отправит вам письмо, когда он будет готов.",
 				"Адрес вашего сервера:",
 			),
 			"en": (
-				"Payment received. Your server is being prepared; we will e-mail you when it is ready.",
+				"Payment received. Your server is being created; FossDoc will e-mail you when it is ready.",
 				"The address of your server:",
 			),
 		}

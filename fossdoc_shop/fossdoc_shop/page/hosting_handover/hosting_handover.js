@@ -37,8 +37,8 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 				const guide = p.result_guide.map((g) => "<li><b>" + esc(g.mark) + "</b>: " + esc(g.text) + "</li>").join("");
 				const html =
 					"<p>" + esc(p.file_mode_note) + "</p>" +
-					(p.missing_tags.length ? "<p class='text-danger'><b>" + __("Tags missing: set them in Hosting Settings ({0}).", [p.missing_tags.join(", ")]) + "</b> " + __("There is no command to start the run until both are set.") + "</p>" : "") +
-					(p.extension ? "<p class='text-warning'>" + __("This is a new licence of a server that already runs: start the same deploy with the new licence file and the tags that server runs now (the image tags in the summary of its last deploy run). New tags would update the server. The host also refuses a new non-commercial licence whose LicenseOwner differs from the current one.") + "</p>" : "") +
+					(p.dns_unknown ? "<p class='text-danger'><b>" + __("The DNS lookup of this name failed when it was chosen: check that the name is free before the deploy.") + "</b></p>" : "") +
+					(p.extension ? "<p class='text-warning'>" + __("This is a new licence of a server that already runs: the action is update-licence with the new licence file and no init file. The host refuses a new non-commercial licence whose LicenseOwner differs from the current one.") + "</p>" : "") +
 					(p.department ? "<p>" + __("The main department of a new server is named after the licence owner: {0}", [esc(p.department)]) + "</p>" : "") +
 					"<p><b>" + __("Files") + "</b><br>" + links + "</p>" +
 					(p.init_text ? "<p><b>" + __("Init file") + "</b></p><pre>" + esc(p.init_text) + "</pre>" : "") +
@@ -65,7 +65,6 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 			actions.push('<button class="btn btn-xs btn-default" data-act="mark" data-result="done">done</button>');
 		}
 		if (group === "done") {
-			if (item.hosting_ready_state === "failed") actions.push('<button class="btn btn-xs btn-default" data-act="ready">' + __("Send the e-mail again") + "</button>");
 			["suspended", "removed", ""].forEach((v) => actions.push('<button class="btn btn-xs btn-default" data-act="instance" data-value="' + v + '">' + (v || __("active")) + "</button>"));
 		}
 		return (
@@ -103,7 +102,6 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 		if (act === "package") showPackage(order);
 		else if (act === "mark") mark(order, $(this).data("result"), tr.data("attempt"));
 		else if (act === "requeue") call("requeue", { order: order }, refresh);
-		else if (act === "ready") call("send_ready_again", { order: order }, refresh);
 		else if (act === "instance") call("set_instance", { order: order, value: $(this).data("value") }, refresh);
 	});
 

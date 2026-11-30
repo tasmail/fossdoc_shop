@@ -1,0 +1,4 @@
+[pre_model_sync]
+
+[post_model_sync]
+fossdoc_shop.patches.drop_hosting_tags_and_ready_mail

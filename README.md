@@ -106,7 +106,7 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
   prepared, gives no licence text and carries no licence file (it goes to the server); a letter made before this change is
   replaced once by the migration.
 
-- M4, the hand-over of a paid server (`hosting/handover.py`, `state.py`, `package.py`, `transport.py`, `ready_mail.py`, `desk.py`,
+- M4, the hand-over of a paid server (`hosting/handover.py`, `state.py`, `package.py`, `transport.py`, `namecheck.py`, `desk.py`,
   `status.py`):
   - `PaymentRequest.set_as_paid` calls the hook last (after the licence and the letter, with the payment moment in UTC). The hook moves the
     order `'' -> paid` once (a second payment only adds a comment), takes the name (`reserved -> ordered`; a name taken by another account
@@ -115,15 +115,21 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
     out is taken with the attempt number one higher). `done` is terminal; every other result holds only for the current attempt, so a
     late `failed` never overwrites `done`. All writes of `hosting_state` and the other control fields are database updates, and a saved
     stale document gets the stored values of the control fields back.
-  - The package: the licence file under `l-<name>-<12 hex of sha256>.xml`, `<name>.fossdoc.com.json` with the organisation and the frozen
-    administrator e-mail, the values of the host's workflow (names and words only). The Manual transport (default) leaves the start to the
+  - The package: the licence file under `l-<name>-<12 hex of sha256>.xml`, `<name>.fossdoc.com.json` with the frozen administrator
+    e-mail only (the host names the department after the `LicenseOwner` of the licence), the values of the host's workflow (`action`,
+    `domain`, `licence_file`, `order_ref`; names and words only; the shop has no version, tag or image field: the hosting decides it). The Manual transport (default) leaves the start to the
     owner: the desk page "Hosting hand-over" (System Manager only) lists the orders by state, shows the package, the commands and the
     file-mode note, and has the marks started, done, refused, failed. The name becomes a tombstone when the package is made ready; the
     owner's mark "refused" blocks it. `Hosting Settings.transport = automatic` has no implementation yet: the order is handled as Manual and
     flagged.
-  - The ready e-mail (`Notification` "Сервер FossDoc готовий", editable in the desk) goes once after `done` to the frozen e-mail, in the
-    language of the order; `hosting_ready_state` is `none -> sending -> sent | failed`, a stuck `sending` becomes `failed`, the owner sends
-    a failed one again.
+  - The shop sends no "server is ready" mail: the HOST mails the buyer when the tenant is finished (the owner marks `done` only after
+    the run summary shows `welcome=sent`; `welcome=failed` is repaired by the same deploy again). The payment letter says that FossDoc will
+    write when the server is ready.
+  - The name step refuses a name of `Hosting Settings.reserved_names` (default `forum`, `site-qa`; the names of the hosting are always
+    refused) and a name that answers in DNS (`namecheck.py`; the hosts have no wildcard record). A DNS lookup that fails keeps the
+    name and marks it (`Hosted Domain.dns_check = unknown`): the desk flags the order for the owner.
+  - The licence generator adds `<Localization>uk-UA</Localization>` to `Info` before it signs, if it is missing (the host cannot fix the
+    language after the tenant is created).
   - The order page shows the address, the state in the customer's words and the end of the licence; a lost or refused name gets a form
     (`hosting.api.choose_name`).
 

@@ -6,7 +6,7 @@ e-mail is in the init file). Nothing here is open to a customer, and nothing is 
 import frappe
 from frappe import _
 
-from fossdoc_shop.hosting import cart, handover, package, ready_mail, state, store, transport
+from fossdoc_shop.hosting import cart, handover, package, state, store, transport
 
 ROLE = "System Manager"
 NOT_HANDED_OVER_MINUTES = 15  # the retry job runs every 5 minutes: a paid order that is older is flagged
@@ -34,18 +34,18 @@ def only_owner():
 WAITING_FOR_PACKAGE = ("paid", "handing_over", "handed_over", "started")
 
 
-def attention(row, at, limit_hours: int, tags_missing: bool = False) -> str | None:
-	"""Why the order needs the owner (a word), or None. `row` has the state, the note, the paid time and the ready mail.
-	`tags_missing`: the order is a new server and the settings hold no valid image_tag and web_tag, so the package
-	has no command to run."""
+def attention(row, at, limit_hours: int, dns_unknown: bool = False) -> str | None:
+	"""Why the order needs the owner (a word), or None. `row` has the state, the note and the paid time.
+	`dns_unknown`: the live DNS check of the name could not be made when it was chosen, so the owner looks at the
+	name before the deploy."""
 	status = row.get(cart.STATE) or ""
 	paid_at = row.get(cart.PAID_AT)
 	if status == "done":
-		return "ready_mail" if row.get(cart.READY_STATE) == "failed" else None
+		return None
 	if status in ("failed", "unknown", "refused", "name_lost"):
 		return status  # at once: the money is taken and the customer waits for the owner's help or his own choice
-	if tags_missing and status in WAITING_FOR_PACKAGE:
-		return "tags_missing"
+	if dns_unknown and status in WAITING_FOR_PACKAGE:
+		return "dns_unknown"
 	if row.get(cart.NOTE) in ("transport_fallback", "launch_unknown"):
 		return row.get(cart.NOTE)
 	if paid_at is None:
@@ -76,31 +76,16 @@ def orders() -> dict:
 			cart.PAID_AT,
 			cart.NOTE,
 			cart.INSTANCE,
-			cart.READY_STATE,
 		],
 		order_by="creation desc",
 		limit_page_length=500,
 	)
 	groups = {name: [] for name in ORDER}
-	no_tags = not (config["image_tag"] and config["web_tag"])
-	first = (
-		dict(
-			frappe.get_all(
-				store.DOCTYPE,
-				filters={
-					"name": ["in", [row[cart.SUBDOMAIN] for row in rows if row[cart.SUBDOMAIN]] or [""]]
-				},
-				fields=["name", "first_order"],
-				as_list=True,
-			)
-		)
-		if no_tags
-		else {}
+	unchecked = set(
+		frappe.get_all(store.DOCTYPE, filters={"dns_check": "unknown"}, pluck="name", limit_page_length=500)
 	)
 	for row in rows:
-		# only a NEW server takes the tags of the settings; an extension takes the tags that the server runs now
-		new_server = first.get(row[cart.SUBDOMAIN]) == row["name"]
-		row["attention"] = attention(row, at, config["attention_hours"], no_tags and new_server)
+		row["attention"] = attention(row, at, config["attention_hours"], row[cart.SUBDOMAIN] in unchecked)
 		row[cart.PAID_AT] = str(row[cart.PAID_AT]) if row[cart.PAID_AT] else None
 		groups.setdefault(row[cart.STATE], []).append(row)
 	for items in groups.values():
@@ -117,10 +102,7 @@ def orders() -> dict:
 
 def built(order: str) -> package.Package:
 	try:
-		config = store.settings()
-		return package.build(  # read-only: no licence is made by a page
-			order, config["host"], issue=False, image_tag=config["image_tag"], web_tag=config["web_tag"]
-		)
+		return package.build(order, store.settings()["host"], issue=False)  # read-only: no licence is made
 	except package.PackageError as error:
 		frappe.throw(_("The package cannot be made: {0}").format(error.code), frappe.ValidationError)
 
@@ -137,8 +119,8 @@ def get_package(order: str) -> dict:
 		"order": order,
 		"action": made.action,
 		"extension": made.extension,
+		"dns_unknown": frappe.db.get_value(store.DOCTYPE, made.subdomain, "dns_check") == "unknown",
 		"department": made.department,
-		"missing_tags": made.missing_tags(),
 		"workflow": made.workflow_command(),
 		"inputs": made.inputs(),
 		"result_guide": [{"mark": mark, "text": text} for mark, text in package.RESULT_GUIDE],
@@ -191,9 +173,3 @@ def set_instance(order: str, value: str = "") -> bool:
 	moved = handover.set_instance(order, value)
 	frappe.db.commit()
 	return moved
-
-
-@frappe.whitelist(methods=["POST"])
-def send_ready_again(order: str) -> bool:
-	only_owner()
-	return ready_mail.send_again(order)

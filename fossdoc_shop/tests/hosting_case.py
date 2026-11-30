@@ -14,7 +14,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, now_datetime, nowdate
 
 from fossdoc_shop import licensing
-from fossdoc_shop.hosting import cart
+from fossdoc_shop.hosting import cart, namecheck
 from fossdoc_shop.tests.test_licensing import key_xml
 
 PREFIX = "tsth"
@@ -23,14 +23,11 @@ PAYER = "hosthand-payer@example.org"
 OTHER = "hosthand-other@example.org"
 RENTAL = cart.RENTAL_ITEM
 SETTINGS = "Hosting Settings"
-IMAGE = "1" * 40  # test tags: a full sha is 40 lower-case hex characters, the value is not a real build
-WEB = "2" * 40
 SETTING_FIELDS = (
 	"enabled",
 	"transport",
 	"host",
-	"image_tag",
-	"web_tag",
+	"reserved_names",
 	"handover_attempts",
 	"attention_hours",
 	"rental_months",
@@ -85,11 +82,19 @@ class HostedCase(FrappeTestCase):
 			enabled=1,
 			transport="manual",
 			host="node1",
-			image_tag=IMAGE,
-			web_tag=WEB,
 			handover_attempts=3,
 			attention_hours=24,
 		)
+		# no real network: every name is free in the DNS of the tests unless a test says `self.dns[name] = ...`
+		self.dns = {}
+		self.dns_calls = []
+
+		def resolve(domain):
+			self.dns_calls.append(domain)
+			return self.dns.get(domain.split(".")[0], namecheck.FREE)
+
+		self.resolver = patch.object(namecheck, "lookup", resolve)
+		self.resolver.start()
 		self.enqueued = []
 		self.enqueue = patch.object(
 			frappe, "enqueue", lambda method, **kw: self.enqueued.append((method, kw))
@@ -97,6 +102,7 @@ class HostedCase(FrappeTestCase):
 		self.enqueue.start()
 
 	def tearDown(self):
+		self.resolver.stop()
 		self.enqueue.stop()
 		licensing.license_version, licensing.license_key = self.originals
 		frappe.set_user("Administrator")

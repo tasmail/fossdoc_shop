@@ -76,6 +76,14 @@
    "label": "First order",
    "fieldtype": "Link",
    "options": "Sales Order"
+  },
+  {
+   "fieldname": "dns_check",
+   "label": "DNS check",
+   "fieldtype": "Select",
+   "options": "\nunknown",
+   "read_only": 1,
+   "description": "unknown: the DNS lookup of the name failed when it was chosen, so the name was kept and the owner must look at the name before the deploy."
   }
  ],
  "field_order": [
@@ -86,7 +94,8 @@
   "customer",
   "org_name",
   "admin_email",
-  "first_order"
+  "first_order",
+  "dns_check"
  ],
  "permissions": [
   {
