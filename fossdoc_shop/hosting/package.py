@@ -40,14 +40,14 @@ OWNER_MIN = (
 )
 OWNER_MAX = 100
 # what stands in a command of an extension instead of a tag: the server keeps the images it runs now
-CURRENT_IMAGE_TAG = "<current image_tag of this server>"
-CURRENT_WEB_TAG = "<current web_tag of this server>"
+CURRENT_IMAGE_TAG = "REPLACE_WITH_CURRENT_IMAGE_TAG"
+CURRENT_WEB_TAG = "REPLACE_WITH_CURRENT_WEB_TAG"
 
 FILE_MODE_NOTE = (
 	f"Put both files into the inbox {INBOX} of the host as the host's own example does: owner runner, group runner, "
 	"mode 600 (sudo install -o runner -g runner -m 600). The inbox itself belongs to runner and has mode 0700, so only "
 	"root and runner can write there: copy the files to a directory of yours that has mode 0700 first (the init "
-	"file holds an e-mail address), then install them from there and remove your copies. The commands below do it."
+	"file holds an e-mail address), then install them from there and remove your copies. The commands below do it. Over a non-interactive ssh `sudo install` needs sudo without a prompt for that user (NOPASSWD) (otherwise sudo says that a terminal is required): run the install line in an interactive ssh session in that case."
 )
 
 # the owner's marks against the host's `RESULT ok|refused|failed action= domain= phase= exit=` (the last line of the
@@ -60,30 +60,41 @@ RESULT_GUIDE = (
 			"'deploy-tenant PRODUCTION deploy <domain>': find it by the domain."
 		),
 	),
-	("done", "The run is green and its last log line is RESULT ok."),
+	("done", "The run is green and its RESULT line (see below) says RESULT ok."),
 	(
 		"refused",
 		(
-			"The last log line is RESULT refused (phase preflight or dump): nothing was changed. Mark refused "
-			"only when the reason is the NAME itself (a reserved name, a DNS record that points elsewhere, a name that "
-			"belongs to another tenant or licence): the customer is then asked to choose another address. When the "
-			"reason is one of our inputs (a missing image tag, a licence or init file that is missing or rejected), fix "
-			"it and start the same run again: do not mark anything."
+			"The RESULT line says refused (phase preflight or dump, or phase=- for a refusal before the phases): "
+			"nothing was changed. Mark refused only when the reason is the NAME itself (a reserved name, a DNS "
+			"record that points elsewhere, a name that belongs to another tenant): the customer is then asked to "
+			"choose another address. When the reason is one of our inputs (a missing image tag, a licence or init "
+			"file that is missing or rejected, a licence that another tenant uses), fix it and start the same run "
+			"again: do not mark anything."
 		),
 	),
 	(
 		"failed",
 		(
-			"The last log line is RESULT failed (a phase ran and failed): the tenant is kept as it is and a new "
-			"deploy of the same domain resumes it with the same licence file. Mark failed, then 'Hand over again' or "
-			"start the run again by hand."
+			"The RESULT line says failed (a phase ran and failed): the tenant is kept as it is and a new deploy of "
+			"the same domain resumes it with the same licence file. Mark failed, then 'Hand over again' or start "
+			"the run again by hand."
+		),
+	),
+	(
+		"no RESULT line",
+		(
+			"A run that failed in the guard (a bad input shape, not main) has no RESULT line at all and changed "
+			"nothing: fix the input and start again, mark nothing. The log also holds comment lines that mention "
+			"RESULT; only a line of the form 'RESULT ok|refused|failed action=deploy domain=<domain> phase=<p> "
+			"exit=<n>' with your domain counts, and the last such line is the result. The line 'summary mail: ... "
+			"RESULT sent' is the mail step and is not the result."
 		),
 	),
 )
 FOLLOW_COMMANDS = (
 	f"gh run list -R {REPOSITORY} --workflow {WORKFLOW} --limit 5 --json databaseId,status,conclusion,displayTitle",
 	f"gh run watch <databaseId> -R {REPOSITORY} --exit-status",
-	f"gh run view <databaseId> -R {REPOSITORY} --log | grep 'RESULT ' | tail -n 1",
+	f"gh run view <databaseId> -R {REPOSITORY} --log | grep -E 'RESULT (ok|refused|failed) action=' | tail -n 1",
 )
 
 
@@ -253,6 +264,7 @@ def build_package(
 		org_name = validate.normalise_org_name(org_name or "")
 		if validate.org_name_problem(org_name):
 			raise PackageError("org_name")
+		# intentionally stricter than the host (code points instead of UTF-16 units, every C* category refused)
 		if owner_problem(licence_owner(licence)):
 			raise PackageError("licence_owner")  # the host would fail in the department step
 		if not validate.admin_email_valid(admin_email or ""):

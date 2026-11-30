@@ -241,7 +241,10 @@ class TestDesk(HostedCase):
 		self.assertTrue(data["commands"][0].startswith("ssh node1 "))
 		self.assertEqual(data["workflow"], data["commands"][3])
 		self.assertEqual((data["extension"], data["missing_tags"], data["department"]), (False, [], "Acme"))
-		self.assertEqual([g["mark"] for g in data["result_guide"]], ["started", "done", "refused", "failed"])
+		self.assertEqual(
+			[g["mark"] for g in data["result_guide"]],
+			["started", "done", "refused", "failed", "no RESULT line"],
+		)
 		self.assertTrue(any("RESULT" in line for line in data["follow_commands"]))
 		self.assertFalse(data["account_has_signed_in"])
 		frappe.db.set_value("User", ADMIN, "last_login", frappe.utils.now())
@@ -280,7 +283,8 @@ class TestDesk(HostedCase):
 		self.assertEqual((data["extension"], data["action"], data["missing_tags"]), (True, "deploy", []))
 		self.assertEqual(len(data["names"]), 1)  # the licence file only: no init file
 		self.assertIsNone(data["init_text"])
-		self.assertIn("current image_tag", data["inputs"]["image_tag"])
+		self.assertEqual(data["inputs"]["image_tag"], package.CURRENT_IMAGE_TAG)
+		self.assertNotIn("<", data["workflow"])  # a paste must not become a shell redirect
 		self.assertIn("-f action=deploy", data["workflow"])
 		self.assertNotIn("update-licence", json.dumps(data))
 		rows = [r for g in desk.orders()["groups"].values() for r in g if r["name"] == second]

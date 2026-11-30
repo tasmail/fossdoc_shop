@@ -38,7 +38,7 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 				const html =
 					"<p>" + esc(p.file_mode_note) + "</p>" +
 					(p.missing_tags.length ? "<p class='text-danger'><b>" + __("Tags missing: set them in Hosting Settings ({0}).", [p.missing_tags.join(", ")]) + "</b> " + __("There is no command to start the run until both are set.") + "</p>" : "") +
-					(p.extension ? "<p class='text-warning'>" + __("This is a new licence of a server that already runs: start the same deploy with the new licence file and the tags that server runs now (the image tags in the summary of its last deploy run). New tags would update the server.") + "</p>" : "") +
+					(p.extension ? "<p class='text-warning'>" + __("This is a new licence of a server that already runs: start the same deploy with the new licence file and the tags that server runs now (the image tags in the summary of its last deploy run). New tags would update the server. The host also refuses a new non-commercial licence whose LicenseOwner differs from the current one.") + "</p>" : "") +
 					(p.department ? "<p>" + __("The main department of a new server is named after the licence owner: {0}", [esc(p.department)]) + "</p>" : "") +
 					"<p><b>" + __("Files") + "</b><br>" + links + "</p>" +
 					(p.init_text ? "<p><b>" + __("Init file") + "</b></p><pre>" + esc(p.init_text) + "</pre>" : "") +

@@ -178,6 +178,7 @@ class TestInputs(unittest.TestCase):
 		self.assertEqual(made.inputs()["web_tag"], package.CURRENT_WEB_TAG)
 		self.assertNotIn(IMAGE, " ".join(made.commands()))
 		self.assertEqual(made.missing_tags(), [])
+		self.assertNotIn("<", " ".join(made.commands()))  # a paste must not become a shell redirect
 
 	def test_tags_that_are_missing_or_not_a_full_sha_give_no_command_and_are_named(self):
 		cases = (
@@ -222,6 +223,7 @@ class TestWhatIsNeverShown(unittest.TestCase):
 	def test_the_owner_is_told_the_owner_and_the_modes_of_the_host_not_the_old_scp_recipe(self):
 		self.assertIn("-o runner -g runner -m 600", package.FILE_MODE_NOTE)
 		self.assertIn("0700", package.FILE_MODE_NOTE)
+		self.assertIn("sudo without a prompt", package.FILE_MODE_NOTE)
 		self.assertNotIn("644", package.FILE_MODE_NOTE)
 		self.assertNotIn("chmod 600", package.FILE_MODE_NOTE)
 
@@ -267,12 +269,17 @@ class TestResultGuide(unittest.TestCase):
 	def test_every_mark_of_the_owner_says_which_line_of_the_run_it_stands_for(self):
 		guide = dict(package.RESULT_GUIDE)
 
-		self.assertEqual(sorted(guide), ["done", "failed", "refused", "started"])
+		self.assertEqual(sorted(guide), ["done", "failed", "no RESULT line", "refused", "started"])
 		self.assertIn("RESULT ok", guide["done"])
-		self.assertIn("RESULT refused", guide["refused"])
+		self.assertIn("says refused", guide["refused"])
+		self.assertIn("phase=-", guide["refused"])
+		self.assertNotIn("or licence", guide["refused"])
+		self.assertIn("guard", guide["no RESULT line"])
+		self.assertIn("summary mail", guide["no RESULT line"])
 		self.assertIn("nothing was changed", guide["refused"])
-		self.assertIn("RESULT failed", guide["failed"])
-		self.assertTrue(any("RESULT " in line for line in package.FOLLOW_COMMANDS))
+		self.assertIn("says failed", guide["failed"])
+		self.assertTrue(any("RESULT (ok|refused|failed) action=" in line for line in package.FOLLOW_COMMANDS))
+		self.assertFalse(any("grep 'RESULT '" in line for line in package.FOLLOW_COMMANDS))
 		self.assertTrue(all("-R tasmail/fossdoc-infra" in line for line in package.FOLLOW_COMMANDS))
 
 
