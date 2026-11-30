@@ -84,8 +84,12 @@ class TestInitFile(unittest.TestCase):
 			self.assertEqual(caught.exception.code, "licence_owner")
 		self.assertEqual(build(licence=licence("Ab")).department, "Ab")
 		self.assertEqual(build().department, "Acme")
-		# an extension has no department step: the owner is not asked
-		self.assertIsNone(build(licence=b"<License/>", new_name=False).init)
+		# an extension has no init file and no address to check
+		self.assertIsNone(build(new_name=False, org_name="", admin_email="").init)
+		with self.assertRaises(
+			package.PackageError
+		):  # a new licence is checked as a new one: the owner is the department
+			build(licence=b"<License/>", new_name=False)
 
 	def test_an_address_outside_the_server_rules_is_refused_with_a_code_and_never_quoted(self):
 		for bad in (

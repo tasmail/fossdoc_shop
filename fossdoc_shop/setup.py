@@ -168,7 +168,29 @@ def ensure_payment_mail(overwrite: bool = False):
 		doc.insert(ignore_permissions=True)
 
 
+def ensure_licence_updated_mail(overwrite: bool = False):
+	"""The letter that says the licence of a rented server was updated (sent once by hosting/topup_mail.py after the run
+	of the host succeeded). The event is Custom and it has no recipient: the shop sends it to the e-mail that the order
+	froze. The managers edit the text in the desk; a migration keeps their copy."""
+	from fossdoc_shop.hosting.topup_mail import NOTIFICATION
+
+	values = {
+		"subject": '{{ _("Ліцензію вашого сервера FossDoc оновлено") }}',
+		"document_type": "Sales Order",
+		"event": "Custom",
+		"channel": "Email",
+		"enabled": 1,
+		"message_type": "HTML",
+		"message": read("licence_updated_mail.html"),
+		"attach_print": 0,
+	}
+	doc = _save("Notification", NOTIFICATION, values, overwrite)
+	if doc:
+		doc.insert(ignore_permissions=True)
+
+
 def refresh_templates():
 	"""Replace the letter, the offer and the letter head with the texts of the app (`bench execute`)."""
 	ensure_calculation_mail(overwrite=True)
 	ensure_payment_mail(overwrite=True)
+	ensure_licence_updated_mail(overwrite=True)

@@ -84,6 +84,28 @@
    "options": "\nunknown",
    "read_only": 1,
    "description": "unknown: the DNS lookup of the name failed when it was chosen, so the name was kept and the owner must look at the name before the deploy."
+  },
+  {
+   "fieldname": "seats",
+   "label": "Seats",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "description": "The seats of the licence that the server runs now; set when a licence is installed."
+  },
+  {
+   "fieldname": "valid_until",
+   "label": "Valid until",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "description": "The end of the licence that the server runs now; set when a licence is installed."
+  },
+  {
+   "fieldname": "topup_order",
+   "label": "New licence on its way",
+   "fieldtype": "Link",
+   "options": "Sales Order",
+   "read_only": 1,
+   "description": "The paid order that changes the licence of this server and is not done yet: one at a time."
   }
  ],
  "field_order": [
@@ -95,7 +117,10 @@
   "org_name",
   "admin_email",
   "first_order",
-  "dns_check"
+  "dns_check",
+  "seats",
+  "valid_until",
+  "topup_order"
  ],
  "permissions": [
   {

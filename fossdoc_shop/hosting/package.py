@@ -59,10 +59,12 @@ RESULT_GUIDE = (
 	(
 		"done",
 		(
-			"Mark done only when the run is green, its RESULT line says RESULT ok AND the job summary (or the end of "
-			"the RESULT line) shows welcome=sent: the HOST mails the buyer, the shop sends nothing. With "
-			"welcome=failed the tenant works but the buyer was not told: start the deploy of the same domain again, "
-			"it sends the mail again; mark done after welcome=sent."
+			"Mark done only when the run is green and its RESULT line says RESULT ok. For a NEW server (action "
+			"deploy) also wait for welcome=sent in the job summary (or at the end of the RESULT line): the HOST mails "
+			"the buyer, the shop sends nothing; with welcome=failed the tenant works but the buyer was not told: start "
+			"the deploy of the same domain again, it sends the mail again, and mark done after welcome=sent. For a "
+			"new licence (action update-licence) the host sends the buyer nothing: mark done at RESULT ok, the shop "
+			"then tells the customer that the licence is updated."
 		),
 	),
 	(
@@ -235,14 +237,15 @@ def build_package(
 	if len(licence) > MAX_LICENCE:
 		raise PackageError("size")
 	licence_name = licence_file_name(subdomain, licence)
+	# the licence of a new server and a new licence of a server alike must have an owner that the host takes for a name
+	# intentionally stricter than the host (code points instead of UTF-16 units, every C* category refused)
+	if owner_problem(licence_owner(licence)):
+		raise PackageError("licence_owner")  # the host would fail in the department step
 	init_name = init = None
 	if new_name:
 		org_name = validate.normalise_org_name(org_name or "")
 		if validate.org_name_problem(org_name):
 			raise PackageError("org_name")
-		# intentionally stricter than the host (code points instead of UTF-16 units, every C* category refused)
-		if owner_problem(licence_owner(licence)):
-			raise PackageError("licence_owner")  # the host would fail in the department step
 		if not validate.admin_email_valid(admin_email or ""):
 			raise PackageError("admin_email")
 		init = init_file_bytes(admin_email)

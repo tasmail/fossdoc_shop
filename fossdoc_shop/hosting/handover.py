@@ -18,7 +18,18 @@ The rules, in the order the code applies them:
 import frappe
 from frappe import _
 
-from fossdoc_shop.hosting import cart, namecheck, package, reservation, state, store, transport, validate
+from fossdoc_shop.hosting import (
+	cart,
+	namecheck,
+	package,
+	reservation,
+	servers,
+	state,
+	store,
+	topup_mail,
+	transport,
+	validate,
+)
 
 JOB_TIMEOUT = 300
 # the results that a transport or the owner reports
@@ -68,6 +79,9 @@ def _on_paid(order: str, payment: str | None, paid_at) -> None:
 	if not state.move(order, "paid", ("",), values={cart.PAID_AT: paid_at, cart.ATTEMPT: 0}):
 		state.comment(order, f"Second payment booked ({payment or 'a Payment Request'}).")
 		return
+	if frappe.db.get_value("Sales Order", order, cart.ACTION) == cart.UPDATE_LICENCE:
+		_on_paid_update(order)
+		return
 	try:
 		ours = take_name(order)
 	except Exception as error:  # noqa: BLE001 - the state of the name is not known: flagged for the owner, not retried
@@ -79,6 +93,25 @@ def _on_paid(order: str, payment: str | None, paid_at) -> None:
 		return
 	state.move(order, "name_lost", ("paid",))
 	state.comment(order, "The name is no longer ours: the customer is asked for another one.")
+
+
+def _on_paid_update(order: str) -> None:
+	"""A paid new licence of a server of the account: it takes no name. The server must still be one that the host
+	accepts and only one new licence is on its way at a time; a payment that finds otherwise is for the owner (the money
+	is taken)."""
+	from fossdoc_shop.hosting import servers
+
+	subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
+	account = frappe.db.get_value("Sales Order", order, "contact_email")
+	row = servers.owned(subdomain, account)
+	if not row or servers.base_state(row) not in servers.ACCEPTS:
+		state.move(order, "failed", ("paid",), values={cart.NOTE: "server_state"})
+		return
+	if not servers.claim_topup(order, subdomain):
+		state.move(order, "failed", ("paid",), values={cart.NOTE: "topup_in_flight"})
+		state.comment(order, "Another new licence of this server is on its way: the owner decides.")
+		return
+	enqueue_handover(order)
 
 
 def take_name(order: str) -> bool:
@@ -284,6 +317,13 @@ def apply_result(
 	if moved and result == DONE:
 		subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
 		tombstone(order, subdomain)
+		servers.record_done(order)
+		if frappe.db.get_value("Sales Order", order, cart.ACTION) == cart.UPDATE_LICENCE:
+			topup_mail.enqueue(
+				order
+			)  # the host sends the buyer nothing for a new licence: the shop says it is done
+	if moved and result == REFUSED and by_owner:
+		servers.release_topup(order)
 	if moved:
 		state.comment(order, f"Hosting: {result}" + (f" ({reason})" if by_owner and reason else ""))
 	return moved

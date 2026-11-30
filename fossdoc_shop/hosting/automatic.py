@@ -134,6 +134,8 @@ def problem_of(pack, config: dict) -> str | None:
 	found = licence_problem(pack.licence)
 	if found:
 		return found
+	if package.owner_problem(package.licence_owner(pack.licence)):
+		return "licence_owner"
 	if pack.action == package.DEPLOY and not validate.admin_email_valid(admin_email_of(pack) or ""):
 		return "admin_email"
 	if not valid_public_key(config["order_public_key"]):

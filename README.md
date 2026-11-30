@@ -137,6 +137,16 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
     marks the order for the owner, keeps the run, sends one note to `failure_mail` (no secret, the buyer's address masked) and the Desk
     page gets the button "Повторити". The token is the password field `hosting_token` (read with `get_password`, never logged). Without
     the token and a good key the manual way is used and the owner is told.
+  - M5b, several servers and a new licence (`hosting/servers.py`, `topup_mail.py`, the page `/my-servers`): a customer may own any
+    number of servers (each paid rental order of a new name is one; the account is the e-mail of the order). The page "Мої сервери"
+    and `hosting.api.my_servers` list only the servers of the session account (seats, end of the licence, state) and the cart gets two
+    choices from it: a new server (`save_cart_fields`) or a change of one that exists (`save_cart_topup`; the cart then holds
+    `hosting_action = update-licence` and the name of the server, its firm is the stored one, no name is reserved). The customer pays
+    the new total of seats for the full term like a new rental (no refund, no carry-over). One new licence of a server is on its way at
+    a time (`Hosted Domain.topup_order`). The licence goes through the same transport with the action `update-licence` and no e-mail;
+    the host sends the buyer nothing, so after the run succeeded the shop sets the seats and the end on the server and sends the
+    customer one short mail "Ліцензію оновлено". A licence that was sent is never sent again. The two links in the price and cart
+    pages call these two methods from the front end of the site.
   - The order page shows the address, the state in the customer's words and the end of the licence; a lost or refused name gets a form
     (`hosting.api.choose_name`).
 

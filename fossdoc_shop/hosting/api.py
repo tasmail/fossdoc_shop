@@ -10,7 +10,7 @@ from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime
 
-from fossdoc_shop.hosting import cart, namecheck, reservation, store, validate
+from fossdoc_shop.hosting import cart, namecheck, reservation, servers, store, validate
 
 LANGUAGES = ("uk", "ru", "en")
 
@@ -89,7 +89,12 @@ def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
 	frappe.db.set_value(
 		"Quotation",
 		quotation,
-		{cart.SUBDOMAIN: subdomain, cart.ORG_NAME: org_name, cart.ADMIN_EMAIL: email},
+		{
+			cart.SUBDOMAIN: subdomain,
+			cart.ORG_NAME: org_name,
+			cart.ADMIN_EMAIL: email,
+			cart.ACTION: cart.DEPLOY,  # a new server, whatever the cart held before
+		},
 		update_modified=False,
 	)
 	frappe.db.commit()
@@ -119,3 +124,58 @@ def choose_name(sales_order: str, subdomain: str, lang: str | None = None):
 	if handover.choose_name(sales_order, subdomain) == "taken":
 		frappe.throw(_("Ця адреса недоступна. Оберіть іншу."), frappe.ValidationError)
 	return {"subdomain": subdomain}
+
+
+@frappe.whitelist(methods=["GET"])
+@rate_limit(limit=120, seconds=60)
+def my_servers():
+	"""The servers of the logged-in customer (the page "Мої сервери" and the two links of the cart). Only the account of
+	the session: a guest has nothing, and nothing in the request chooses whose servers they are."""
+	if frappe.session.user == "Guest":
+		raise frappe.PermissionError
+	return {"enabled": store.settings()["enabled"], "servers": servers.rows_of(frappe.session.user)}
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=60, seconds=60 * 60)
+def save_cart_topup(subdomain: str, lang: str | None = None):
+	"""The open cart becomes a new licence (seats, term) of a server of the customer: the cart keeps the name of the
+	server, its firm and the customer's e-mail. No name is reserved and no firm is asked for. The seats are the quantity
+	of the rental line of the cart: `cart` in the answer is False when there is no rental line yet (the customer goes on
+	to the calculator and comes back)."""
+	if lang in LANGUAGES:
+		frappe.local.lang = lang
+	if not store.settings()["enabled"]:
+		frappe.throw(_("Зараз вибрати адресу сервера не можна."), frappe.ValidationError)
+	if frappe.session.user == "Guest":
+		raise frappe.PermissionError
+	server = servers.owned(subdomain if isinstance(subdomain, str) else "", frappe.session.user)
+	if not server:
+		frappe.throw(
+			_("Ця адреса недоступна. Оберіть іншу."), frappe.ValidationError
+		)  # the same answer for any other name
+	problem = servers.topup_problem(server)
+	if problem:
+		frappe.throw(servers.problem_text(problem), frappe.ValidationError)
+	quotation = cart.open_cart_quotation(frappe.session.user)
+	if not quotation or not cart.quotation_has_rental(quotation):
+		return {"subdomain": server.name, "cart": False}
+	previous = frappe.db.get_value("Quotation", quotation, cart.SUBDOMAIN)
+	if previous and previous != server.name:
+		store.release(
+			previous, frappe.session.user, now_datetime()
+		)  # the name of a new server that the cart held ends
+	email = frappe.db.get_value("User", frappe.session.user, "email") or frappe.session.user
+	frappe.db.set_value(
+		"Quotation",
+		quotation,
+		{
+			cart.SUBDOMAIN: server.name,
+			cart.ORG_NAME: server.org_name,
+			cart.ADMIN_EMAIL: email,
+			cart.ACTION: cart.UPDATE_LICENCE,
+		},
+		update_modified=False,
+	)
+	frappe.db.commit()
+	return {"subdomain": server.name, "cart": True}
