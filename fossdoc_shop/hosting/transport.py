@@ -63,13 +63,20 @@ class ManualTransport(Transport):
 		return Result(UNKNOWN, "manual", state=UNKNOWN)  # the owner's mark is the only answer
 
 
-# the implementations by the value of `Hosting Settings.transport`; the Automatic one is added by the next step
+# the implementations by the value of `Hosting Settings.transport`; the Automatic one is `automatic.AutomaticTransport`
 REGISTRY: dict[str, type[Transport]] = {"manual": ManualTransport}
 
 
 def get_transport(configured: str = "manual") -> tuple[Transport, bool]:
 	"""The transport of the setting and whether the choice had to fall back to Manual (a setting that names a
-	transport that does not exist or is not ready is flagged to the owner, never silently ignored)."""
+	transport that does not exist or is not ready is flagged to the owner, never silently ignored). The automatic one is
+	not ready without a token and a good key of the host."""
+	if configured == "automatic" and "automatic" not in REGISTRY:
+		from fossdoc_shop.hosting import automatic
+
+		return (
+			(automatic.AutomaticTransport(), False) if automatic.configured() else (ManualTransport(), True)
+		)
 	implementation = REGISTRY.get(configured or "manual")
 	if implementation is None:
 		return ManualTransport(), True

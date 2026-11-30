@@ -53,12 +53,46 @@
    "description": "How many months the licence of a paid server rental is valid, counted from the moment of payment. From 1 to 36; empty means 2."
   },
   {
-   "fieldname": "transport",
-   "label": "Hand-over",
-   "fieldtype": "Select",
-   "options": "manual\nautomatic",
-   "default": "manual",
-   "description": "How a paid server is handed to the hosting. Manual: the owner copies the files and starts the server on the Hosting hand-over page. Automatic is not available yet: until it is, the manual way is used."
+   "fieldname": "automatic_transport",
+   "label": "Automatic hand-over",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "On: a paid server is sent to the hosting by the shop (encrypted order, GitHub workflow) and the result is followed by a job. Off (default): the owner hands the files over by hand on the Hosting hand-over page. Needs the token and the public key below; without them the manual way is used and the owner is told."
+  },
+  {
+   "fieldname": "hosting_token",
+   "label": "Hosting token",
+   "fieldtype": "Password",
+   "description": "A fine-grained GitHub token for the hosting repository only (Actions read and write). Never shown again after it is saved."
+  },
+  {
+   "fieldname": "order_public_key",
+   "label": "Order public key",
+   "fieldtype": "Data",
+   "default": "age1sja08mdd456fxrpvt7mp05r4rvp36lp0pp2hta3x5gz7ljnmdawqutc6l4",
+   "description": "The public key (age1...) of the host that the order is encrypted to. Not a secret."
+  },
+  {
+   "fieldname": "host_repository",
+   "label": "Hosting repository",
+   "fieldtype": "Data",
+   "default": "tasmail/fossdoc-infra",
+   "description": "owner/name of the repository that has the workflow."
+  },
+  {
+   "fieldname": "host_workflow",
+   "label": "Hosting workflow file",
+   "fieldtype": "Data",
+   "default": "deploy-tenant.yml",
+   "description": "The file name of the workflow that makes a server."
+  },
+  {
+   "fieldname": "failure_mail",
+   "label": "Failure mail address",
+   "fieldtype": "Data",
+   "options": "Email",
+   "default": "support@foss.ua",
+   "description": "Where a note goes when a server order needs the owner (a run failed or did not end in 30 minutes). It has no secret and no full e-mail of the buyer."
   },
   {
    "fieldname": "host",
@@ -93,7 +127,12 @@
   "reservation_minutes",
   "max_reservations_per_account",
   "rental_months",
-  "transport",
+  "automatic_transport",
+  "hosting_token",
+  "order_public_key",
+  "host_repository",
+  "host_workflow",
+  "failure_mail",
   "host",
   "reserved_names",
   "handover_attempts",

@@ -14,7 +14,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, now_datetime, nowdate
 
 from fossdoc_shop import licensing
-from fossdoc_shop.hosting import cart, namecheck
+from fossdoc_shop.hosting import cart, namecheck, store
 from fossdoc_shop.tests.test_licensing import key_xml
 
 PREFIX = "tsth"
@@ -25,7 +25,7 @@ RENTAL = cart.RENTAL_ITEM
 SETTINGS = "Hosting Settings"
 SETTING_FIELDS = (
 	"enabled",
-	"transport",
+	"automatic_transport",
 	"host",
 	"reserved_names",
 	"handover_attempts",
@@ -95,6 +95,20 @@ class HostedCase(FrappeTestCase):
 
 		self.resolver = patch.object(namecheck, "lookup", resolve)
 		self.resolver.start()
+		# a fake transport is named by the word of `configure(transport=...)`
+		real_settings = store.settings
+
+		def settings():
+			config = real_settings()
+			if config["transport"] == "automatic" and getattr(self, "transport_word", "manual") not in (
+				"manual",
+				"automatic",
+			):
+				config["transport"] = self.transport_word
+			return config
+
+		self.settings_patch = patch.object(store, "settings", settings)
+		self.settings_patch.start()
 		self.enqueued = []
 		self.enqueue = patch.object(
 			frappe, "enqueue", lambda method, **kw: self.enqueued.append((method, kw))
@@ -102,6 +116,7 @@ class HostedCase(FrappeTestCase):
 		self.enqueue.start()
 
 	def tearDown(self):
+		self.settings_patch.stop()
 		self.resolver.stop()
 		self.enqueue.stop()
 		licensing.license_version, licensing.license_key = self.originals
@@ -114,6 +129,11 @@ class HostedCase(FrappeTestCase):
 		frappe.db.commit()
 
 	def configure(self, **values):
+		"""Set fields of Hosting Settings. `transport` is a test's word for the choice: `manual`, `automatic` or the name
+		of a fake transport (any other word is the automatic way with that name registered by the test)."""
+		if "transport" in values:
+			self.transport_word = values.pop("transport")
+			values["automatic_transport"] = 0 if self.transport_word == "manual" else 1
 		for field, value in values.items():
 			frappe.db.set_single_value(SETTINGS, field, value)
 		frappe.db.commit()

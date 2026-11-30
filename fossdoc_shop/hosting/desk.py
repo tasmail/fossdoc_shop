@@ -41,7 +41,7 @@ def attention(row, at, limit_hours: int, dns_unknown: bool = False) -> str | Non
 	status = row.get(cart.STATE) or ""
 	paid_at = row.get(cart.PAID_AT)
 	if status == "done":
-		return None
+		return "run_not_deleted" if row.get(cart.RUN_STATE) == "delete_failed" else None
 	if status in ("failed", "unknown", "refused", "name_lost"):
 		return status  # at once: the money is taken and the customer waits for the owner's help or his own choice
 	if dns_unknown and status in WAITING_FOR_PACKAGE:
@@ -76,6 +76,8 @@ def orders() -> dict:
 			cart.PAID_AT,
 			cart.NOTE,
 			cart.INSTANCE,
+			cart.RUN_URL,
+			cart.RUN_STATE,
 		],
 		order_by="creation desc",
 		limit_page_length=500,

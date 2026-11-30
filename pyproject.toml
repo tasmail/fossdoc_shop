@@ -5,7 +5,8 @@ description = "FossDoc shop: calculation e-mail, commercial offer PDF and orders
 requires-python = ">=3.10"
 readme = "README.md"
 dynamic = ["version"]
-dependencies = []
+# pyrage: age encryption of the order to the host (an abi3 wheel for Python 3.9+, so it installs without a compiler)
+dependencies = ["pyrage>=1.2.5,<2"]
 
 [build-system]
 requires = ["flit_core >=3.4,<4"]

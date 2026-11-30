@@ -70,5 +70,8 @@ override_whitelisted_methods = {
 # The hand-over of the paid servers is looked at every 5 minutes (hosting/handover.py).
 scheduler_events = {
 	"hourly": ["fossdoc_shop.rates.update"],
-	"cron": {"*/5 * * * *": ["fossdoc_shop.hosting.handover.retry"]},
+	"cron": {
+		"*/5 * * * *": ["fossdoc_shop.hosting.handover.retry"],
+		"* * * * *": ["fossdoc_shop.hosting.automatic.poll"],
+	},
 }

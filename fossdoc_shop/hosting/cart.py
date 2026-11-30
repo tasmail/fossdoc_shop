@@ -46,8 +46,40 @@ ATTEMPT = "hosting_attempt"
 LEASE = "hosting_lease_until"
 PAID_AT = "hosting_paid_at"  # the moment of the payment, UTC (the rental licence counts its term from it)
 NOTE = "hosting_note"  # the last reason of a failure or of the owner's mark: a code or a short text, no addresses
+# the run of the automatic transport (the workflow run at the hosting that makes this order's server)
+RUN_ID = "hosting_run_id"
+RUN_URL = "hosting_run_url"  # the page of the run at GitHub: no secret in it
+RUN_STATE = "hosting_run_state"
+RUN_AT = "hosting_run_at"  # when the dispatch was claimed: the 30 minutes of the run count from it
+POLL_AT = "hosting_poll_at"  # when the poll job looks at the run (or tries to delete it) next
+DISPATCHES = "hosting_dispatches"  # how many times the order was sent to the host
+DELETE_ATTEMPTS = "hosting_delete_attempts"
+RUN_STATES = (
+	"dispatching",  # the claim is made, the call is going out
+	"searching",  # sent, the run is not known yet: the poll job finds it by its name
+	"queued",
+	"in_progress",
+	"success",  # finished well; the run is still at GitHub and is deleted next
+	"deleted",
+	"delete_failed",  # the run could not be deleted in time: the owner deletes it
+	"failure",  # finished badly: the run is kept, the owner looks at it
+	"needs_review",  # no end in 30 minutes: the run is kept, the owner looks at it
+)
 INSTANCES = ("suspended", "removed")
-CONTROL_FIELDS = (INSTANCE, ATTEMPT, LEASE, PAID_AT, NOTE)
+CONTROL_FIELDS = (
+	INSTANCE,
+	ATTEMPT,
+	LEASE,
+	PAID_AT,
+	NOTE,
+	RUN_ID,
+	RUN_URL,
+	RUN_STATE,
+	RUN_AT,
+	POLL_AT,
+	DISPATCHES,
+	DELETE_ATTEMPTS,
+)
 
 
 def ensure_fields():
@@ -150,6 +182,64 @@ def ensure_fields():
 			"fieldtype": "Small Text",
 			"label": "Hand-over note",
 			"insert_after": "hosting_control_column",
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": RUN_STATE,
+			"fieldtype": "Select",
+			"options": "\n" + "\n".join(RUN_STATES),
+			"label": "Hosting run state",
+			"insert_after": NOTE,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": RUN_ID,
+			"fieldtype": "Data",
+			"label": "Hosting run id",
+			"insert_after": RUN_STATE,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": RUN_URL,
+			"fieldtype": "Data",
+			"label": "Hosting run page",
+			"options": "URL",
+			"insert_after": RUN_ID,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": RUN_AT,
+			"fieldtype": "Datetime",
+			"label": "Hosting run started at",
+			"insert_after": RUN_URL,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": POLL_AT,
+			"fieldtype": "Datetime",
+			"label": "Hosting run next look at",
+			"insert_after": RUN_AT,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": DISPATCHES,
+			"fieldtype": "Int",
+			"label": "Times sent to the host",
+			"insert_after": POLL_AT,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": DELETE_ATTEMPTS,
+			"fieldtype": "Int",
+			"label": "Tries to delete the run",
+			"insert_after": DISPATCHES,
 			"read_only": 1,
 			"no_copy": 1,
 		},

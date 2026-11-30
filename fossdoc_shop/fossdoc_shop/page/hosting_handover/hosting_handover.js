@@ -5,6 +5,7 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 	const body = $('<div class="hosting-handover"></div>').appendTo(page.main);
 	const method = (name) => "fossdoc_shop.hosting.desk." + name;
 	const esc = frappe.utils.escape_html;
+	let automatic = false; // set by refresh: the label of the button that sends an order again
 
 	function call(name, args, done) {
 		frappe.call({ method: method(name), type: "POST", args: args, callback: done });
@@ -61,7 +62,7 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 			["started", "done", "refused", "failed"].forEach((m) => actions.push('<button class="btn btn-xs btn-default" data-act="mark" data-result="' + m + '">' + m + "</button>"));
 		}
 		if (["failed", "unknown"].includes(group)) {
-			actions.push('<button class="btn btn-xs btn-default" data-act="requeue">' + __("Hand over again") + "</button>");
+			actions.push('<button class="btn btn-xs btn-default" data-act="requeue">' + (automatic ? "Повторити" : __("Hand over again")) + "</button>");
 			actions.push('<button class="btn btn-xs btn-default" data-act="mark" data-result="done">done</button>');
 		}
 		if (group === "done") {
@@ -71,7 +72,7 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 			'<tr data-order="' + esc(item.name) + '" data-attempt="' + (item.hosting_attempt || 0) + '"><td>' +
 			'<a href="/app/sales-order/' + encodeURIComponent(item.name) + '">' + esc(item.name) + "</a>" + flag + "</td><td>" +
 			esc(item.hosting_subdomain || "") + "</td><td>" + esc(item.hosting_paid_at || "") + "</td><td>" +
-			esc(item.hosting_note || "") + "</td><td>" + actions.join(" ") + "</td></tr>"
+			esc(item.hosting_note || "") + (/^https:\/\/github\.com\//.test(item.hosting_run_url || "") ? ' <a href="' + esc(item.hosting_run_url) + '" target="_blank" rel="noopener">' + __("run") + "</a>" : "") + "</td><td>" + actions.join(" ") + "</td></tr>"
 		);
 	}
 
@@ -80,6 +81,7 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 			method: method("orders"),
 			callback: (r) => {
 				const d = r.message;
+				automatic = d.transport === "automatic";
 				let html = "";
 				if (d.transport_fallback) html += '<p class="text-warning">' + __("The chosen transport is not available: the manual way is used.") + "</p>";
 				html += "<p>" + __("Orders that need you: {0}", [d.attention]) + "</p>";

@@ -17,6 +17,24 @@ DEFAULT_ATTENTION_HOURS = 24
 _COLUMNS = ("status", "expires_at", "account", "org_name", "admin_email", "customer", "first_order")
 
 
+def _stored(doctype: str, field: str):
+	"""The value of a Single field as it was saved: None only when it was NEVER saved (the default applies); a field that
+	the owner cleared is "" even when the table holds NULL."""
+	rows = frappe.db.sql("SELECT value FROM tabSingles WHERE doctype = %s AND field = %s", (doctype, field))
+	return None if not rows else (rows[0][0] or "")
+
+
+def default_of(field: str) -> str:
+	"""The default that the DocType gives a field (the one place that holds it)."""
+	return frappe.get_meta(SETTINGS).get_field(field).default or ""
+
+
+def _stored_or(doctype: str, field: str) -> str:
+	"""A setting with a default: never saved is the default of the DocType, saved empty is empty."""
+	value = _stored(doctype, field)
+	return default_of(field) if value is None else value
+
+
 def settings() -> dict:
 	"""The switch and the limits, with the defaults of the plan for a value that is not set."""
 	get = frappe.db.get_single_value
@@ -27,9 +45,13 @@ def settings() -> dict:
 		"rental_months": min(
 			max(int(get(SETTINGS, "rental_months") or DEFAULT_RENTAL_MONTHS), 1), MAX_RENTAL_MONTHS
 		),
-		"transport": (get(SETTINGS, "transport") or "manual").strip(),
+		"transport": "automatic" if get(SETTINGS, "automatic_transport") else "manual",
 		"host": (get(SETTINGS, "host") or "").strip(),
-		"reserved_names": namecheck.parse_names(get(SETTINGS, "reserved_names")),
+		"order_public_key": (_stored_or(SETTINGS, "order_public_key")).strip(),
+		"host_repository": (_stored_or(SETTINGS, "host_repository")).strip(),
+		"host_workflow": (_stored_or(SETTINGS, "host_workflow")).strip(),
+		"failure_mail": (_stored_or(SETTINGS, "failure_mail")).strip(),
+		"reserved_names": namecheck.parse_names(_stored(SETTINGS, "reserved_names")),
 		"max_attempts": max(int(get(SETTINGS, "handover_attempts") or DEFAULT_HANDOVER_ATTEMPTS), 1),
 		"attention_hours": max(int(get(SETTINGS, "attention_hours") or DEFAULT_ATTENTION_HOURS), 1),
 	}

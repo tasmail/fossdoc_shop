@@ -12,6 +12,7 @@ refuses such a record in its own preflight, so it is caught there.
 
 import re
 import socket
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 
@@ -24,6 +25,8 @@ RESERVED = "reserved"
 RESERVED_RULE = 6  # the number of the rule "reserved platform name" of section 4 (validate.domain_rule)
 OK = "ok"
 TIMEOUT_SECONDS = 3
+MAX_LOOKUPS = 8  # lookups that may be in flight at once: a hung resolver must not pile up threads
+_slots = threading.BoundedSemaphore(MAX_LOOKUPS)
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 # the answers of getaddrinfo that mean "there is no such name" (the others are a failure of the lookup)
 _NO_NAME = tuple(
@@ -62,9 +65,16 @@ def is_reserved(subdomain: str, extra=()) -> bool:
 def lookup(domain: str) -> str:
 	"""The real resolver: FREE (no such name), TAKEN (it has an address) or UNKNOWN (the lookup failed or was too
 	slow). One lookup is limited in time; a late answer is dropped."""
+	if not _slots.acquire(blocking=False):
+		return UNKNOWN  # too many lookups hang already: say nothing about the name
 	pool = ThreadPoolExecutor(max_workers=1)
 	try:
-		future = pool.submit(socket.getaddrinfo, domain, None)
+		# the FQDN with a trailing dot: no search domain of the machine is tried, so `acme.fossdoc.com.<search>` cannot
+		# answer for a free name
+		future = pool.submit(socket.getaddrinfo, domain.rstrip(".") + ".", None)
+		future.add_done_callback(
+			lambda _: _slots.release()
+		)  # the slot is free when the lookup ends, not when we stop waiting
 		try:
 			return TAKEN if future.result(timeout=TIMEOUT_SECONDS) else FREE
 		except FutureTimeout:
