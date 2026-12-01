@@ -211,7 +211,11 @@ class TestFields(CartCase):
 			(order.hosting_subdomain, order.hosting_org_name, order.hosting_admin_email), (GOOD, "Acme", A)
 		)
 		self.assertEqual(order.order_type, cart.CART_ORDER_TYPE)  # the check below keys on it
-		self.assertNotIn("hosting", str(frappe.get_hooks("doc_events")["Quotation"]))
+		# no hook copies the fields; the only hosting hook of the Quotation resets the marker (TestMarkerReset)
+		hooks = str(frappe.get_hooks("doc_events")["Quotation"]).replace(
+			"hosting.cart.reset_topup_marker", ""
+		)
+		self.assertNotIn("hosting", hooks)
 
 
 class TestSaveCartFields(CartCase):
@@ -352,6 +356,149 @@ class TestSaveCartFields(CartCase):
 			with self.assertRaises(frappe.ValidationError):
 				api.save_cart_fields("Bad_Name", "Acme", lang=lang)
 			self.assertIn(text, frappe.local.message_log[-1]["message"], lang)
+
+
+class TestMarkerReset(CartCase):
+	"""The marker of a payment for a server of the account ends when the lines of the cart change by another path."""
+
+	MARKER: ClassVar[dict] = {
+		cart.SUBDOMAIN: GOOD,
+		cart.ORG_NAME: "Acme",
+		cart.ADMIN_EMAIL: A,
+		cart.ACTION: cart.UPDATE_LICENCE,
+		cart.KIND: "seats",
+	}
+
+	def setUp(self):
+		super().setUp()
+		reserve(GOOD, A)  # the name that the cart held
+
+	def marked(self, items=((RENTAL, 2),), **marker):
+		"""A cart marked as `save_cart_topup` leaves it: the lines first, then the marker with a database update."""
+		doc = self.make_cart(A, items=items)
+		frappe.db.set_value("Quotation", doc.name, {**self.MARKER, **marker}, update_modified=False)
+		doc.reload()
+		return doc
+
+	def change(self, doc, items):
+		"""What Webshop's `update_cart` does: the lines of the loaded cart change and the cart is saved. (The type of the
+		cart is "Sales" for the save only: Webshop wants a Website Item for a row of a cart, which is not the subject.)"""
+		doc.set("items", [])
+		for code, qty in items:
+			doc.append("items", {"item_code": code, "qty": qty, "rate": 10})
+		doc.order_type = "Sales"
+		doc.flags.ignore_permissions = True
+		user = frappe.session.user
+		frappe.set_user("Administrator")  # Webshop saves inside `system_permissions()`
+		doc.save()
+		frappe.set_user(user)
+		frappe.db.set_value("Quotation", doc.name, "order_type", cart.CART_ORDER_TYPE, update_modified=False)
+		doc.reload()
+		return frappe.db.get_value("Quotation", doc.name, list(self.MARKER), as_dict=True)
+
+	def test_other_lines_of_a_marked_cart_end_the_marker_and_the_name_it_held(self):
+		doc = self.marked()
+
+		stored = self.change(doc, ((RENTAL, 2), ("FD-SEAT", 1)))
+
+		self.assertEqual([stored[f] or "" for f in self.MARKER], [""] * len(self.MARKER))
+
+	def test_a_new_quantity_of_the_rental_line_ends_the_marker(self):
+		doc = self.marked()
+
+		stored = self.change(doc, ((RENTAL, 5),))
+
+		self.assertEqual([stored[f] or "" for f in self.MARKER], [""] * len(self.MARKER))
+
+	def test_the_name_that_the_cart_held_for_the_account_is_released(self):
+		doc = self.marked()
+
+		self.change(doc, ((RENTAL, 5),))
+
+		self.assertLessEqual(frappe.db.get_value("Hosted Domain", GOOD, "expires_at"), now_datetime())
+
+	def test_a_save_with_the_same_lines_keeps_the_marker(self):
+		doc = self.marked()
+
+		stored = self.change(doc, ((RENTAL, 2),))
+
+		self.assertEqual(stored[cart.ACTION], cart.UPDATE_LICENCE)
+		self.assertEqual(stored[cart.KIND], "seats")
+
+	def test_the_topup_flow_keeps_its_marker_after_the_lines_are_put_and_the_call_is_made_again(self):
+		self.turn_on()
+		server = frappe._dict(name=GOOD, seats=3, org_name="Acme")
+		doc = self.make_cart(
+			A, items=((RENTAL, 4),)
+		)  # a cart with another quantity: the first call says cart false
+		frappe.set_user(A)
+		with (
+			patch("fossdoc_shop.hosting.api.servers.owned", return_value=server),
+			patch("fossdoc_shop.hosting.api.servers.topup_problem", return_value=None),
+			patch("fossdoc_shop.hosting.api.servers.kind_problem", return_value=None),
+			patch("fossdoc_shop.hosting.api.servers.price", return_value=(10, "USD")),
+		):
+			self.assertFalse(api.save_cart_topup(GOOD, kind="seats", seats=2)["cart"])
+			doc.reload()
+			self.change(doc, ((RENTAL, 2),))  # the front end puts the line (update_cart)
+			self.assertTrue(api.save_cart_topup(GOOD, kind="seats", seats=2)["cart"])
+
+		row = frappe.db.get_value("Quotation", doc.name, list(self.MARKER), as_dict=True)
+		self.assertEqual(
+			(row[cart.SUBDOMAIN], row[cart.ACTION], row[cart.KIND]), (GOOD, "update-licence", "seats")
+		)
+
+	def test_the_deploy_flow_keeps_its_marker_after_the_lines(self):
+		self.turn_on()
+		doc = self.make_cart(A, items=((RENTAL, 3),))
+		self.change(doc, ((RENTAL, 4),))
+		frappe.set_user(A)
+
+		api.save_cart_fields(GOOD, "Acme")
+
+		row = frappe.db.get_value("Quotation", doc.name, [cart.SUBDOMAIN, cart.ACTION], as_dict=True)
+		self.assertEqual((row[cart.SUBDOMAIN], row[cart.ACTION]), (GOOD, cart.DEPLOY))
+
+	def test_the_explicit_call_clears_a_marker_that_an_equal_cart_would_keep_and_releases_the_name(self):
+		doc = self.marked()  # a new server of the same seats changes no line: the hook cannot see it
+		frappe.set_user(A)
+
+		self.assertEqual(api.clear_cart_marker(), {"cleared": True})
+
+		stored = frappe.db.get_value("Quotation", doc.name, list(self.MARKER), as_dict=True)
+		self.assertEqual([stored[f] or "" for f in self.MARKER], [""] * len(self.MARKER))
+		self.assertEqual(cart.quotation_rental_qty(doc.name), 2)  # the lines stay
+		self.assertLessEqual(frappe.db.get_value("Hosted Domain", GOOD, "expires_at"), now_datetime())
+
+	def test_the_explicit_call_does_nothing_without_a_marker_or_without_a_cart(self):
+		frappe.set_user(A)
+		self.assertEqual(api.clear_cart_marker(), {"cleared": False})  # no cart
+		frappe.set_user("Administrator")
+		doc = self.make_cart(A)
+		frappe.db.set_value("Quotation", doc.name, {cart.ACTION: cart.DEPLOY, cart.SUBDOMAIN: GOOD})
+		frappe.set_user(A)
+
+		self.assertEqual(api.clear_cart_marker(), {"cleared": False})
+
+		self.assertEqual(frappe.db.get_value("Quotation", doc.name, cart.ACTION), cart.DEPLOY)
+
+	def test_a_guest_and_another_account_cannot_touch_the_cart_of_somebody_else(self):
+		doc = self.marked()
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			api.clear_cart_marker()
+		frappe.set_user(B)
+
+		self.assertEqual(api.clear_cart_marker(), {"cleared": False})
+
+		self.assertEqual(frappe.db.get_value("Quotation", doc.name, cart.ACTION), cart.UPDATE_LICENCE)
+
+	def test_the_hook_is_registered_on_the_quotation(self):
+		from fossdoc_shop import hooks
+
+		self.assertEqual(
+			hooks.doc_events["Quotation"]["validate"], "fossdoc_shop.hosting.cart.reset_topup_marker"
+		)
 
 
 class TestOrderCheck(CartCase):

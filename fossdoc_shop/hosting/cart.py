@@ -390,6 +390,47 @@ def clear_stale_fields(doc):
 			doc.set(field, None)
 
 
+def lines_of(doc) -> tuple[frozenset, int]:
+	"""What a payment of the cart is made of: the set of its items and the seats of the rental line."""
+	rows = doc.get("items") or []
+	return (
+		frozenset(row.get("item_code") for row in rows),
+		sum(int(row.get("qty") or 0) for row in rows if row.get("item_code") == RENTAL_ITEM),
+	)
+
+
+def reset_topup_marker(doc, method=None):
+	"""`validate` of the Quotation: the marker of a payment for a server of the account (update-licence) belongs to the
+	lines that `save_cart_topup` made. When the lines of the cart change by any other path (the calculator, the cart page)
+	the marker ends, so a new server is never taken for added seats. `save_cart_topup` writes the marker with a database
+	update AFTER the lines, so it never runs through here."""
+	if (
+		doc.is_new()
+		or doc.get(ACTION) != UPDATE_LICENCE
+		or not frappe.get_meta(doc.doctype).has_field(ACTION)
+	):
+		return
+	before = doc.get_doc_before_save()
+	if before and lines_of(before) != lines_of(doc):
+		clear_stale_fields(doc)
+
+
+def clear_marker(name: str) -> bool:
+	"""End the update-licence marker of the cart Quotation `name` (and the name it held) when it carries one: the same
+	clearing as the hook, kept with a database update (the lines are not touched). True when a marker was cleared."""
+	doc = frappe.get_doc("Quotation", name)
+	if doc.get(ACTION) != UPDATE_LICENCE:
+		return False
+	clear_stale_fields(doc)
+	frappe.db.set_value(
+		"Quotation",
+		name,
+		{field: doc.get(field) or "" for field in FIELDS if field != STATE},
+		update_modified=False,
+	)
+	return True
+
+
 def cart_parties(user: str) -> list[str]:
 	"""The customers of the user (the Contact with his e-mail), as Webshop's `get_party` finds them."""
 	return frappe.get_all(
