@@ -141,7 +141,18 @@ class TestStockTemplate(unittest.TestCase):
 		)
 		copy = TEMPLATE.read_text().split("-#}\n", 1)[1]
 		copy = re.sub(r"[ \t]*\{# hosting-begin.*?\{# hosting-end #\}\n\n?", "", copy, flags=re.DOTALL)
-		self.assertEqual(pay.sub("PAY", copy, count=1), pay.sub("PAY", stock_file.read_text(), count=1))
+		# the three places that the copy changes for the customer of a rented server are marked `fossdoc-begin ... fossdoc-end`
+		# (the item line, the breadcrumbs, the badge); the stock text of the same three places is taken out of the stock page
+		copy = re.sub(r"[ \t]*\{# fossdoc-begin.*?\{# fossdoc-end #\}\n?", "", copy, flags=re.DOTALL)
+		stock = stock_file.read_text()
+		for stock_part in (
+			r"\{% from \"webshop/templates/includes/order/order_macros.html\" import item_name_and_description %\}",
+			r"\{% block breadcrumbs %\}.*?\{% endblock %\}",
+			r"<span class=\"indicator-pill.*?</span>",
+		):
+			stock = re.sub(r"[ \t]*" + stock_part + r"\n?", "", stock, count=1, flags=re.DOTALL)
+		squeeze = lambda text: re.sub(r"\s+", " ", text)
+		self.assertEqual(squeeze(pay.sub("PAY", copy, count=1)), squeeze(pay.sub("PAY", stock, count=1)))
 
 
 if __name__ == "__main__":

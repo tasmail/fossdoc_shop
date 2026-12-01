@@ -4,11 +4,61 @@
 	and prints grand_total; here the context (order.py of this app) gives pay_amount, the unpaid remainder.
 	On a Webshop upgrade diff this file with the stock one. -#}
 {% extends "templates/web.html" %}
-{% from "webshop/templates/includes/order/order_macros.html" import item_name_and_description %}
+{# fossdoc-begin: the item line with the name of the item (see the macro) #}
+{% from "webshop/templates/includes/macros.html" import product_image %}
 
+{#- The item line of Webshop (includes/order/order_macros.html) with the name of the item where it has the code of the shop. -#}
+{% macro item_name_and_description(d) %}
+	<div class="row item_name_and_description">
+		<div class="col-xs-4 col-sm-2 order-image-col">
+			<div class="order-image h-100">
+				{% if d.thumbnail or d.image %}
+					{{ product_image(d.thumbnail or d.image, no_border=True) }}
+				{% else %}
+					<div class="no-image-cart-item" style="min-height: 100px;">
+						{{ frappe.utils.get_abbr(d.item_name) or "NA" }}
+					</div>
+				{% endif %}
+			</div>
+		</div>
+		<div class="col-xs-8 col-sm-10">
+			{{ (d.customer_title or d.item_code)|e }}
+			<div class="text-muted small item-description">
+				{{ html2text(d.description) | truncate(140) }}
+			</div>
+			<span class="text-muted mt-2 d-l-n order-qty">
+				{{ _("Qty ") }}({{ d.get_formatted("qty") }})
+			</span>
+		</div>
+	</div>
+{% endmacro %}
+{# fossdoc-end #}
+
+{# fossdoc-begin: the breadcrumbs with translated parents #}
 {% block breadcrumbs %}
-	{% include "templates/includes/breadcrumbs.html" %}
+	{#- The breadcrumbs of Frappe with the names of the parents translated (Frappe prints the English "Orders" as it is). -#}
+	{%- if not no_breadcrumbs and parents -%}
+	<div class="breadcrumb-container container">
+		<nav aria-label="breadcrumb">
+			<ol class="breadcrumb">
+				{%- set parents = parents[-3:] %}
+				{% set count = (parents | length) + 1 %}
+				{% for parent in parents %}
+					<li class="breadcrumb-item">
+						<a href="{{ url_prefix }}{{ parent.route | abs_url }}">
+							{{ _(parent.title or parent.label or parent.name or "") }}
+						</a>
+					</li>
+				{% endfor %}
+				<li class="breadcrumb-item active" aria-current="page">
+					<span>{{ _(title) }}</span>
+				</li>
+			</ol>
+		</nav>
+	</div>
+	{%- endif -%}
 {% endblock %}
+{# fossdoc-end #}
 
 {% block title %}
 	{{ doc.name }}
@@ -74,13 +124,17 @@
 		</div>
 		<div class="row indicator-container mt-2">
 			<div class="col-10">
-				<span class="indicator-pill {{ doc.indicator_color or (" blue" if doc.docstatus==1 else "darkgrey" ) }}">
-					{% if doc.doctype == "Quotation" and not doc.docstatus %}
+				{# fossdoc-begin: a rented server has its own plain status: "To Deliver and Bill" is the word for goods #}
+				<span class="indicator-pill {{ badge[1] if badge else (doc.indicator_color or (" blue" if doc.docstatus==1 else "darkgrey" )) }}" id="order-badge">
+					{% if badge %}
+						{{ badge[0] }}
+					{% elif doc.doctype == "Quotation" and not doc.docstatus %}
 						{{ _("Pending") }}
 					{% else %}
 						{{ _(doc.get('indicator_title')) or _(doc.status) or _("Submitted") }}
 					{% endif %}
 				</span>
+				{# fossdoc-end #}
 			</div>
 			<div class="text-right col-2">
 				{%- set party_name = doc.supplier_name if doc.doctype in ['Supplier Quotation', 'Purchase Invoice', 'Purchase

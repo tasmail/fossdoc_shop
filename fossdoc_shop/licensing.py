@@ -184,7 +184,9 @@ class Spec:
 		out = [_("Користувачів: {0}").format(self.users)]
 		if self.ecp_users:
 			out.append(_("Користувачів з ЕЦП: {0}").format(self.ecp_users))
-		out.append(_("Версія сервера: {0}").format(self.version))
+		# the version of the server is a technical detail: it is in the licence file, not in the words for the customer
+		if self.profile == "rental" and self.expires:
+			out.append(_("Діє до: {0}").format(self.expires.strftime("%d.%m.%Y")))
 		# a rental has every module: its list would be the whole key set
 		if self.tags and self.profile != "rental":
 			out.append(_("Модулі: {0}").format(", ".join(self.tags)))
