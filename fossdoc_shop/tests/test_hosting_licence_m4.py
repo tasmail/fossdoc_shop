@@ -21,7 +21,8 @@ class TestPaymentMoment(HostedCase):
 
 		content = frappe.get_doc("File", file).get_content()
 		end = licensing.expiry_of(content.encode("utf-8") if isinstance(content, str) else content)
-		self.assertEqual(end, datetime(2026, 3, 31, 10, 30, 15))
+		# one month paid (31 Jan -> 28 Feb, the last day of the shorter month), then the buffer of one month
+		self.assertEqual(end, datetime(2026, 3, 28, 10, 30, 15))
 
 	def test_a_later_call_uses_the_payment_time_that_the_order_kept(self):
 		order = self.make_order()
@@ -32,7 +33,12 @@ class TestPaymentMoment(HostedCase):
 
 		content = frappe.get_doc("File", file).get_content()
 		end = licensing.expiry_of(content.encode("utf-8") if isinstance(content, str) else content)
-		self.assertEqual(end, paid_at.replace(microsecond=0) + licensing.relativedelta(months=2))
+		self.assertEqual(
+			end,
+			paid_at.replace(microsecond=0)
+			+ licensing.relativedelta(months=1)
+			+ licensing.relativedelta(months=1),
+		)
 
 	def test_the_term_setting_is_used_with_the_payment_moment(self):
 		self.configure(rental_months=5)
@@ -42,7 +48,7 @@ class TestPaymentMoment(HostedCase):
 		content = frappe.get_doc("File", file).get_content()
 		self.assertEqual(
 			licensing.expiry_of(content.encode("utf-8") if isinstance(content, str) else content),
-			datetime(2026, 6, 15, 8, 0, 0),
+			datetime(2026, 7, 15, 8, 0, 0),  # five months paid, plus the buffer
 		)
 
 
@@ -136,13 +142,35 @@ class TestTermSetting(HostedCase):
 		return doc
 
 	def test_an_empty_value_is_the_default_and_the_bounds_are_one_and_thirty_six(self):
-		self.assertEqual(self.save(0).rental_months, 2)
-		self.assertEqual(store.settings()["rental_months"], 2)
+		self.assertEqual(self.save(0).rental_months, 1)  # one payment pays for one month
+		self.assertEqual(store.settings()["rental_months"], 1)
 		self.assertEqual(self.save(1).rental_months, 1)
 		self.assertEqual(self.save(36).rental_months, 36)
 		for bad in (-1, 37):
 			with self.assertRaises(frappe.ValidationError):
 				self.save(bad)
+
+	def test_the_buffer_has_a_default_of_one_month_and_bounds_of_zero_and_twelve(self):
+		def save(value):
+			doc = frappe.get_doc("Hosting Settings")
+			doc.licence_buffer_months = value
+			doc.save(ignore_permissions=True)
+			frappe.clear_cache(doctype="Hosting Settings")
+			return doc
+
+		self.assertEqual(save(0).licence_buffer_months, 0)  # no buffer is a value
+		self.assertEqual(store.settings()["licence_buffer_months"], 0)
+		self.assertEqual(save(12).licence_buffer_months, 12)
+		for bad in (-1, 13):
+			with self.assertRaises(frappe.ValidationError):
+				save(bad)
+		frappe.db.sql(
+			"DELETE FROM tabSingles WHERE doctype = 'Hosting Settings' AND field = 'licence_buffer_months'"
+		)
+		frappe.clear_cache(doctype="Hosting Settings")
+		self.assertEqual(store.settings()["licence_buffer_months"], 1)  # never set: the default
+		frappe.db.set_single_value("Hosting Settings", "licence_buffer_months", 99)
+		self.assertEqual(store.settings()["licence_buffer_months"], 12)
 
 	def test_a_value_that_bypassed_the_form_is_clamped_where_it_is_read(self):
 		frappe.db.set_single_value("Hosting Settings", "rental_months", 500)

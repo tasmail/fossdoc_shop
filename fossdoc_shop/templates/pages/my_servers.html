@@ -1,5 +1,6 @@
-{#- FossDoc Shop: the page "Мої сервери": the servers of the logged-in customer, a button to change the seats and the term of each one,
-	and a button to add one more. Only the servers of the account of the session are in the context (my_servers.py). -#}
+{#- FossDoc Shop: the page "Мої сервери": the servers of the logged-in customer, what each one is paid until, a button to pay one more month
+	and one to add seats, the history of its orders, and a button to add one more server. Only the servers of the account of the
+	session are in the context (my_servers.py). -#}
 {% extends "templates/web.html" %}
 
 {% block title %}{{ _("Мої сервери") }}{% endblock %}
@@ -7,6 +8,7 @@
 {% block page_content %}
 <div class="my-servers" id="my-servers">
 	<h2>{{ _("Мої сервери") }}</h2>
+	<p class="text-danger" id="my-servers-error" role="alert"></p>
 	{% if servers %}
 	<div class="table-responsive">
 		<table class="table">
@@ -14,7 +16,7 @@
 				<tr>
 					<th>{{ _("Сервер") }}</th>
 					<th>{{ _("Місць") }}</th>
-					<th>{{ _("Діє до") }}</th>
+					<th>{{ _("Оплачено до") }}</th>
 					<th>{{ _("Статус") }}</th>
 					<th></th>
 				</tr>
@@ -24,19 +26,46 @@
 				<tr data-subdomain="{{ row.subdomain|e }}">
 					<td>{% if row.state in ("active", "suspended") %}<a href="{{ row.address|e }}">{{ row.address|e }}</a>{% else %}{{ row.address|e }}{% endif %}</td>
 					<td>{{ row.seats or "" }}</td>
-					<td>{% if row.valid_until %}{{ frappe.utils.format_date(row.valid_until, 'medium') }}{% endif %}</td>
+					<td>{% if row.paid_until %}{{ frappe.utils.format_date(row.paid_until, 'medium') }}{% endif %}</td>
 					<td>{{ row.state_text|e }}</td>
 					<td>
 						{% if row.can_change %}
-						<button type="button" class="btn btn-sm btn-primary change-server" data-subdomain="{{ row.subdomain|e }}">{{ _("Продовжити / змінити кількість місць") }}</button>
+						<button type="button" class="btn btn-sm btn-primary pay-server" data-kind="renew" data-subdomain="{{ row.subdomain|e }}">{{ _("Продовжити на місяць") }}{% if row.renew_amount %} ({{ frappe.utils.fmt_money(row.renew_amount, currency=row.currency) }}){% endif %}</button>
+						<span class="form-inline d-inline-flex mt-1">
+							<input type="number" min="1" value="1" class="form-control form-control-sm mr-1 add-seats-count" style="width:5em" aria-label="{{ _('Додати місця') }}">
+							<button type="button" class="btn btn-sm btn-default pay-server" data-kind="seats" data-subdomain="{{ row.subdomain|e }}">{{ _("Додати місця") }}</button>
+						</span>
 						{% endif %}
 					</td>
 				</tr>
+				{% if row.orders %}
+				<tr class="server-history" data-subdomain="{{ row.subdomain|e }}">
+					<td colspan="5">
+						<details>
+							<summary class="text-muted">{{ _("Історія оплат") }}</summary>
+							<table class="table table-sm mb-0">
+								<thead><tr><th>{{ _("Дата") }}</th><th>{{ _("Оплата") }}</th><th>{{ _("Місць") }}</th><th>{{ _("Сума") }}</th><th>{{ _("Оплачено до") }}</th></tr></thead>
+								<tbody>
+									{% for order in row.orders %}
+									<tr>
+										<td>{% if order.date %}{{ frappe.utils.format_date(order.date, 'medium') }}{% endif %}</td>
+										<td>{{ order.kind_text|e }}</td>
+										<td>{{ order.seats or "" }}</td>
+										<td>{{ frappe.utils.fmt_money(order.amount, currency=order.currency) if order.amount else "" }}</td>
+										<td>{% if order.paid_until %}{{ frappe.utils.format_date(order.paid_until, 'medium') }}{% endif %}</td>
+									</tr>
+									{% endfor %}
+								</tbody>
+							</table>
+						</details>
+					</td>
+				</tr>
+				{% endif %}
 				{% endfor %}
 			</tbody>
 		</table>
 	</div>
-	<p class="text-muted">{{ _("Новий загальний розмір сервера і строк оплачуються як нова оренда; решта попередньої не переноситься.") }}</p>
+	<p class="text-muted">{{ _("Кожна оплата — за один місяць. Продовження оплачується за всі місця сервера; додаткові місця — за один повний місяць, термін «Оплачено до» не змінюється.") }}</p>
 	{% else %}
 	<p>{{ _("У вас ще немає серверів.") }}</p>
 	{% endif %}
@@ -46,22 +75,49 @@
 
 {% block script %}
 <script>
-	document.querySelectorAll("#my-servers .change-server").forEach(function (button) {
-		button.addEventListener("click", function () {
-			var name = button.getAttribute("data-subdomain");
-			button.disabled = true;
+	(function () {
+		var cartUrl = {{ cart_url|tojson }};
+		var rentalItem = {{ rental_item|tojson }};
+		var error = document.getElementById("my-servers-error");
+		function fail(r) {
+			// the message of the server (a refusal) is shown in plain words
+			var text = "";
+			try { text = JSON.parse(JSON.parse(r.responseJSON._server_messages)[0]).message; } catch (e) { text = ""; }
+			error.textContent = text || {{ _("Не вдалося почати оплату. Спробуйте ще раз.")|tojson }};
+		}
+		function start(name, kind, seats, retry) {
 			frappe.call({
 				method: "fossdoc_shop.hosting.api.save_cart_topup",
 				type: "POST",
-				args: { subdomain: name, lang: frappe.boot ? frappe.boot.lang : undefined },
+				args: { subdomain: name, kind: kind, seats: seats },
 				callback: function (r) {
-					// a cart with a rental line is now the new licence of the server: on to the cart; else to the calculator
-					var cart = r.message && r.message.cart;
-					window.location.href = cart ? {{ cart_url|tojson }} : {{ calculator_url|tojson }} + "?server=" + encodeURIComponent(name);
+					var answer = r.message || {};
+					if (answer.cart) { window.location.href = cartUrl; return; }
+					if (retry || !answer.line) { fail({}); return; }
+					// the server says which rental line the cart must hold; the page puts it there and asks again
+					frappe.call({
+						method: "webshop.webshop.shopping_cart.cart.update_cart",
+						type: "POST",
+						args: { item_code: rentalItem, qty: answer.line.qty },
+						callback: function () { start(name, kind, seats, true); },
+						error: fail,
+					});
 				},
-				error: function () { button.disabled = false; },
+				error: fail,
+			});
+		}
+		document.querySelectorAll("#my-servers .pay-server").forEach(function (button) {
+			button.addEventListener("click", function () {
+				error.textContent = "";
+				var seats = 0;
+				if (button.getAttribute("data-kind") === "seats") {
+					seats = parseInt(button.parentNode.querySelector(".add-seats-count").value, 10) || 0;
+				}
+				button.disabled = true;
+				start(button.getAttribute("data-subdomain"), button.getAttribute("data-kind"), seats, false);
+				setTimeout(function () { button.disabled = false; }, 4000);
 			});
 		});
-	});
+	})();
 </script>
 {% endblock %}

@@ -97,7 +97,14 @@
    "label": "Valid until",
    "fieldtype": "Datetime",
    "read_only": 1,
-   "description": "The end of the licence that the server runs now; set when a licence is installed."
+   "description": "The end of the licence that the server runs now (the paid end plus the buffer); never shown to the customer."
+  },
+  {
+   "fieldname": "paid_until",
+   "label": "Paid until",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "description": "The end of the paid period: what the customer sees. The licence ends later, by the buffer (Valid until)."
   },
   {
    "fieldname": "topup_order",
@@ -120,6 +127,7 @@
   "dns_check",
   "seats",
   "valid_until",
+  "paid_until",
   "topup_order"
  ],
  "permissions": [

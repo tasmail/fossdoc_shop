@@ -31,14 +31,14 @@ def licence_updated_info(doc) -> dict:
 	"""For the template of the letter: the address of the server, the seats and the end of the licence."""
 	subdomain = doc.get(cart.SUBDOMAIN)
 	row = (
-		frappe.db.get_value(store.DOCTYPE, subdomain, ["seats", "valid_until"], as_dict=True)
+		frappe.db.get_value(store.DOCTYPE, subdomain, ["seats", "paid_until"], as_dict=True)
 		if subdomain
 		else None
 	)
 	return {
 		"address": f"https://{validate.derived_domain(subdomain)}" if subdomain else "",
 		"seats": (row.seats if row else 0) or 0,
-		"valid_until": row.valid_until if row else None,
+		"paid_until": row.paid_until if row else None,
 	}
 
 

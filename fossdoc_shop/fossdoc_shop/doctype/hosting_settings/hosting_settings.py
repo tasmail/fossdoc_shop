@@ -7,8 +7,10 @@ from frappe.model.document import Document
 from fossdoc_shop.hosting import automatic, github, namecheck
 from fossdoc_shop.hosting.store import (
 	DEFAULT_ATTENTION_HOURS,
+	DEFAULT_BUFFER_MONTHS,
 	DEFAULT_HANDOVER_ATTEMPTS,
 	DEFAULT_RENTAL_MONTHS,
+	MAX_BUFFER_MONTHS,
 	MAX_RENTAL_MONTHS,
 )
 
@@ -21,6 +23,12 @@ class HostingSettings(Document):
 			frappe.throw(_("Час резервування та ліміт адрес на акаунт мають бути не менше 1."))
 		if not self.rental_months:
 			self.rental_months = DEFAULT_RENTAL_MONTHS  # an empty value is the default, not an error
+		if self.licence_buffer_months is None:
+			self.licence_buffer_months = DEFAULT_BUFFER_MONTHS
+		if not 0 <= self.licence_buffer_months <= MAX_BUFFER_MONTHS:
+			frappe.throw(
+				_("Запас ліцензії: від 0 до {0} місяців.").format(MAX_BUFFER_MONTHS), frappe.ValidationError
+			)
 		if self.rental_months < 1 or self.rental_months > MAX_RENTAL_MONTHS:
 			frappe.throw(
 				_("Термін оренди сервера: від 1 до {0} місяців.").format(MAX_RENTAL_MONTHS),

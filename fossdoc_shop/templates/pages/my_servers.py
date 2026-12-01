@@ -7,7 +7,7 @@ account; a guest is sent to the login page and sees nothing.
 import frappe
 from frappe import _
 
-from fossdoc_shop.hosting import servers, store
+from fossdoc_shop.hosting import cart, servers, store
 
 
 def words() -> dict:
@@ -18,6 +18,14 @@ def words() -> dict:
 		servers.REMOVED: _("Видалено"),
 		servers.CREATING: _("Створюється"),
 		servers.UPDATING: _("Оновлюється"),
+	}
+
+
+def kind_words() -> dict:
+	return {
+		"new": _("Новий сервер"),
+		"renew": _("Продовження на місяць"),
+		"seats": _("Додаткові місця"),
 	}
 
 
@@ -32,7 +40,16 @@ def get_context(context):
 	context.title = _("Мої сервери")
 	rows = servers.rows_of(frappe.session.user) if store.settings()["enabled"] else []
 	text = words()
-	context.servers = [{**row, "state_text": text.get(row["state"], "")} for row in rows]
+	kinds = kind_words()
+	context.servers = [
+		{
+			**row,
+			"state_text": text.get(row["state"], ""),
+			"orders": [{**order, "kind_text": kinds.get(order["kind"], "")} for order in row["orders"]],
+		}
+		for row in rows
+	]
+	context.rental_item = cart.RENTAL_ITEM
 	brand = branding.brand()
 	context.calculator_url = brand["calculator_url"]
 	context.cart_url = brand["cart_url"]

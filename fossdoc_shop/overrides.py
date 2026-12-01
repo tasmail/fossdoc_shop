@@ -175,6 +175,21 @@ class PaymentRequest(_payment_request_class()):
 	read an account. ERPNext handles the guest in the same way (it books the payment as the administrator).
 	"""
 
+	def validate(self):
+		super().validate()
+		self.describe_for_the_payer()
+
+	def describe_for_the_payer(self):
+		"""The bank page shows the subject of the request: for a rented server it says which server, how many seats and what
+		was paid (a new server, a month, added seats) and not "Payment Request for SAL-ORD-..." (hosting/status.py)."""
+		if self.get("reference_doctype") != "Sales Order" or not self.get("reference_name"):
+			return
+		from fossdoc_shop.hosting import status
+
+		text = status.payment_text(frappe.get_doc("Sales Order", self.reference_name))
+		if text:
+			self.subject = text[:140]
+
 	def set_as_paid(self):
 		user = frappe.session.user
 		frappe.set_user("Administrator")

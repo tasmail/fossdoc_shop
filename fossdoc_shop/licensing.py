@@ -167,6 +167,9 @@ class Spec:
 	# a demo licence has an end that cannot be prolonged; a rental one has an end that can
 	expires: datetime | None = None
 	profile: str | None = None  # purchase | demo | rental; None is read from `expires` as the code always did
+	plan: object = field(
+		default=None, compare=False, repr=False
+	)  # of a rental: the plan the licence was made from
 
 	def __post_init__(self):
 		if self.profile is None:
@@ -184,9 +187,8 @@ class Spec:
 		out = [_("Користувачів: {0}").format(self.users)]
 		if self.ecp_users:
 			out.append(_("Користувачів з ЕЦП: {0}").format(self.ecp_users))
-		# the version of the server is a technical detail: it is in the licence file, not in the words for the customer
-		if self.profile == "rental" and self.expires:
-			out.append(_("Діє до: {0}").format(self.expires.strftime("%d.%m.%Y")))
+		# the version of the server is a technical detail: it is in the licence file, not in the words for the customer; the
+		# end of a rental licence (with its buffer) is never said either: the customer is told "paid until" (hosting/status.py)
 		# a rental has every module: its list would be the whole key set
 		if self.tags and self.profile != "rental":
 			out.append(_("Модулі: {0}").format(", ".join(self.tags)))
@@ -199,19 +201,27 @@ class Rental:
 
 	months: int
 	paid_at: datetime | None = None  # UTC, naive; the clock at the moment of the call when not given
+	paid_until: datetime | None = None  # the end of the paid period; without it: the payment + months
+	buffer: int = 0  # whole months that the licence ends after the paid period
+	users: int | None = None  # the seats of the licence when they are not the rental line (added seats)
+	plan: object = field(default=None, compare=False, repr=False)  # hosting/plan.py: what the order pays for
 
 
 def rental_spec(owner: str, users: int, version: str, rental: Rental) -> Spec:
-	"""The `rental` licence: N users, every module, no users of the digital signature, an end in UTC that is
-	the moment of the payment plus the months (the day is kept or, in a shorter month, its last day)."""
+	"""The `rental` licence: N users, every module, no users of the digital signature, an end in UTC that is the end of the
+	paid period (the payment plus the months; the day is kept or, in a shorter month, its last day) plus the buffer."""
 	paid_at = rental.paid_at or datetime.now(timezone.utc).replace(tzinfo=None)
 	return Spec(
 		owner=owner,
 		users=users,
 		version=version,
 		tags=list(RENTAL_TAGS),
-		expires=paid_at.replace(microsecond=0) + relativedelta(months=int(rental.months)),
+		expires=(
+			rental.paid_until or paid_at.replace(microsecond=0) + relativedelta(months=int(rental.months))
+		)
+		+ relativedelta(months=int(rental.buffer)),
 		profile="rental",
+		plan=rental.plan,
 	)
 
 
@@ -264,6 +274,8 @@ def _rental_from_lines(lines: list[dict], owner: str, version: str, rental: Rent
 			users += int(line.get("qty") or 0)
 		elif not code.startswith(NEUTRAL_PREFIXES):
 			return None  # includes every FD-ECP-* line: they are not neutral
+	if rental.users:
+		users = rental.users  # added seats: the licence has the seats of the server plus them
 	if users <= 0:
 		return None
 	return rental_spec(owner, users, version, rental)
@@ -422,13 +434,28 @@ def license_key() -> str:
 def hosted_rental(order, paid_at: datetime | None = None) -> Rental | None:
 	"""The terms of the rental licence of the order, or None when it is not a hosted rental: the order has a server
 	address AND the hosting is switched on. An older rental order and the "off" mode are left as they always were.
-	`paid_at` is the moment of the payment (UTC, no zone); the end counts from it and not from the time of the call."""
+	`paid_at` is the moment of the payment (UTC, no zone); the paid period counts from it and not from the time of the
+	call (hosting/plan.py: a new server, one more month, or added seats)."""
 	if not order.get("hosting_subdomain"):
 		return None
-	from fossdoc_shop.hosting import store
+	from fossdoc_shop.hosting import plan, store
 
 	config = store.settings()
-	return Rental(months=config["rental_months"], paid_at=paid_at) if config["enabled"] else None
+	if not config["enabled"]:
+		return None
+	paid_at = paid_at or order.get("hosting_paid_at") or datetime.now(timezone.utc).replace(tzinfo=None)
+	made = plan.compute(order, paid_at)
+	if made is None:
+		return Rental(months=config["rental_months"], paid_at=paid_at, buffer=config["licence_buffer_months"])
+	rental = Rental(
+		months=config["rental_months"],
+		paid_at=paid_at,
+		paid_until=made.paid_until,
+		buffer=config["licence_buffer_months"],
+		users=made.seats,
+	)
+	rental.plan = made
+	return rental
 
 
 def order_spec(order, paid_at: datetime | None = None) -> Spec | None:
@@ -492,7 +519,14 @@ def issue_for_order(order_name: str, paid_at: datetime | None = None) -> str | N
 			"content": content,
 		}
 	).insert(ignore_permissions=True)
-	text = "<br>".join(["<b>" + _("Ліцензія FossDoc") + "</b>", *spec.lines()])
+	lines = spec.lines()
+	if spec.plan is not None:
+		from fossdoc_shop.hosting import plan as plans
+		from fossdoc_shop.hosting import status
+
+		plans.keep(order_name, spec.plan)  # the seats and the paid end after this order stay on the order
+		lines.append(status.paid_text(order, spec.plan))
+	text = "<br>".join(["<b>" + _("Ліцензія FossDoc") + "</b>", *lines])
 	frappe.db.set_value("Sales Order", order_name, "terms", text, update_modified=False)
 	return file.name
 

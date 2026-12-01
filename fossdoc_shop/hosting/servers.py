@@ -9,12 +9,22 @@ page or an endpoint to leak. A customer may own any number of servers; each paid
 import frappe
 from frappe import _
 
-from fossdoc_shop.hosting import cart, reservation, store, validate
+from fossdoc_shop.hosting import cart, plan, reservation, store, validate
 
 ACTIVE, SUSPENDED, REMOVED, CREATING, UPDATING = "active", "suspended", "removed", "creating", "updating"
 # the states in which the host takes a new licence for a tenant (handover section 3)
 ACCEPTS = (ACTIVE, SUSPENDED)
-COLUMNS = ["name", "org_name", "account", "status", "first_order", "seats", "valid_until", "topup_order"]
+COLUMNS = [
+	"name",
+	"org_name",
+	"account",
+	"status",
+	"first_order",
+	"seats",
+	"valid_until",
+	"paid_until",
+	"topup_order",
+]
 
 
 def normal(account) -> str:
@@ -69,7 +79,20 @@ def problem_text(word: str) -> str:
 	return {
 		"state": _("Цей сервер зараз не можна змінити: він створюється або видалений."),
 		"in_flight": _("Для цього сервера вже оплачено зміну ліцензії. Дочекайтеся листа про її оновлення."),
+		"seats": _("Кількість місць: на сервері має бути не менше двох."),
+		"renew_seats": _("Продовження оплачується за всі поточні місця сервера."),
 	}.get(word, _("Цей сервер зараз не можна змінити."))
+
+
+def kind_problem(row, kind: str, qty: int) -> str | None:
+	"""Why an order of this kind and this quantity of the rental line cannot be made for the server (a word), None when
+	it can: a renewal pays for ALL the seats the server has now; added seats are at least one and the server keeps at
+	least two."""
+	if kind == plan.RENEW:
+		return None if row.seats and qty == int(row.seats) else "renew_seats"
+	if kind == plan.SEATS:
+		return None if qty >= 1 and int(row.seats or 0) + qty >= plan.MIN_SEATS else "seats"
+	return "state"
 
 
 def seats_of(order: str) -> int:
@@ -87,6 +110,62 @@ def licence_end(order: str):
 	return status.valid_until(order)
 
 
+def price() -> tuple[float | None, str | None]:
+	"""The price of one seat for one month and its currency, from the price list of the shop; None when there is none."""
+	price_list = frappe.db.get_single_value("Webshop Settings", "price_list")
+	filters = {
+		"item_code": cart.RENTAL_ITEM,
+		"selling": 1,
+		**({"price_list": price_list} if price_list else {}),
+	}
+	found = frappe.get_all(
+		"Item Price",
+		filters=filters,
+		fields=["price_list_rate", "currency"],
+		order_by="modified desc",
+		limit_page_length=1,
+	)
+	return (float(found[0].price_list_rate), found[0].currency) if found else (None, None)
+
+
+KIND_NEW, KIND_RENEW, KIND_SEATS = plan.NEW, plan.RENEW, plan.SEATS
+
+
+def orders_of(subdomain: str) -> list:
+	"""Every order of the server that was paid (a new server, a month, added seats), the oldest first: the history of the
+	page. The seats and the paid end are the ones that the order kept, nothing is recomputed."""
+	rows = frappe.get_all(
+		"Sales Order",
+		filters={"hosting_subdomain": subdomain, "docstatus": ["<", 2], cart.STATE: ["is", "set"]},
+		fields=[
+			"name",
+			cart.ACTION,
+			cart.KIND,
+			cart.PAID_AT,
+			cart.SEATS_AFTER,
+			cart.PAID_UNTIL,
+			"grand_total",
+			"currency",
+		],
+		order_by=f"{cart.PAID_AT} asc, creation asc",
+		limit_page_length=500,
+	)
+	return [
+		{
+			"order": row.name,
+			"kind": row[cart.KIND]
+			if row[cart.ACTION] == cart.UPDATE_LICENCE and row[cart.KIND]
+			else KIND_NEW,
+			"date": row[cart.PAID_AT].date() if row[cart.PAID_AT] else None,
+			"seats": row[cart.SEATS_AFTER] or seats_of(row.name),
+			"amount": row.grand_total,
+			"currency": row.currency,
+			"paid_until": row[cart.PAID_UNTIL],
+		}
+		for row in rows
+	]
+
+
 def rows_of(account: str) -> list:
 	"""The servers of the account, the newest first; each with the facts the page shows."""
 	if not normal(account):
@@ -97,18 +176,24 @@ def rows_of(account: str) -> list:
 		(normal(account), (reservation.ORDERED, reservation.TOMBSTONE)),
 		as_dict=True,
 	)
+	rate, currency = price()
 	servers = []
 	for row in found:
 		row = frappe._dict(row)
 		word = state_of(row)
+		seats = int(row.seats or 0) or (seats_of(row.first_order) if row.first_order else 0)
 		servers.append(
 			{
 				"subdomain": row.name,
 				"address": f"https://{validate.derived_domain(row.name)}",
-				"seats": row.seats if row.seats else (seats_of(row.first_order) if row.first_order else 0),
-				"valid_until": row.valid_until or (licence_end(row.first_order) if row.first_order else None),
+				"seats": seats,
+				"paid_until": row.paid_until,
 				"state": word,
 				"can_change": topup_problem(row) is None,
+				"price": rate,
+				"currency": currency,
+				"renew_amount": round(rate * seats, 2) if rate else None,
+				"orders": orders_of(row.name),
 			}
 		)
 	return servers
@@ -118,8 +203,11 @@ def rows_of(account: str) -> list:
 
 
 def backfill() -> int:
-	"""The servers made before M5b have no seats and no end in their row: they are read from the first order once, here (the
-	patch), so the page never parses a licence file. Returns how many were written."""
+	"""The servers made before M5b/M6 have no seats and no paid end in their row, and their orders keep no plan: they are read
+	once here (the patch), so the page never parses a licence file. The paid end of a server is the end of its licence less
+	the buffer (the licence of an older server was made for the whole term, which is all that is known); the same for each
+	of its orders. Returns how many rows were written."""
+	buffer = store.settings()["licence_buffer_months"]
 	count = 0
 	for row in frappe.get_all(
 		store.DOCTYPE,
@@ -127,29 +215,51 @@ def backfill() -> int:
 			"status": ["in", [reservation.ORDERED, reservation.TOMBSTONE]],
 			"first_order": ["is", "set"],
 		},
-		fields=["name", "first_order", "seats", "valid_until"],
+		fields=["name", "first_order", "seats", "valid_until", "paid_until"],
 		limit_page_length=0,
 	):
-		if row.seats and row.valid_until:
-			continue
 		values = {}
 		if not row.seats:
 			values["seats"] = seats_of(row.first_order)
-		if not row.valid_until and (end := licence_end(row.first_order)):
-			values["valid_until"] = end
+		valid = row.valid_until or licence_end(row.first_order)
+		if not row.valid_until and valid:
+			values["valid_until"] = valid
+		if not row.paid_until and valid:
+			values["paid_until"] = plan.add_months(valid, -buffer)
 		if values:
 			frappe.db.set_value(store.DOCTYPE, row.name, values, update_modified=False)
 			count += 1
+		for order in frappe.get_all(
+			"Sales Order",
+			filters={
+				"hosting_subdomain": row.name,
+				"docstatus": ["<", 2],
+				cart.STATE: "done",
+				cart.PAID_UNTIL: ["is", "not set"],
+			},
+			pluck="name",
+		):
+			end = licence_end(order)
+			if end:
+				frappe.db.set_value(
+					"Sales Order",
+					order,
+					{cart.PAID_UNTIL: plan.add_months(end, -buffer), cart.SEATS_AFTER: seats_of(order)},
+					update_modified=False,
+				)
 	return count
 
 
 def record_done(order: str) -> None:
-	"""The licence of the order is installed: the server has its seats and its end (after the success, never before),
-	and a new licence on its way is no longer on its way. Not committed here."""
+	"""The licence of the order is installed: the server has its seats, its paid end and the end of its licence (after the
+	success, never before), and a new licence on its way is no longer on its way. Not committed here."""
 	subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
 	if not subdomain:
 		return
-	values = {"seats": seats_of(order)}
+	kept = frappe.db.get_value("Sales Order", order, [cart.SEATS_AFTER, cart.PAID_UNTIL], as_dict=True)
+	values = {"seats": int(kept[cart.SEATS_AFTER] or 0) or seats_of(order)}
+	if kept[cart.PAID_UNTIL]:
+		values["paid_until"] = kept[cart.PAID_UNTIL]
 	end = licence_end(order)
 	if end:
 		values["valid_until"] = end

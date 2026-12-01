@@ -9,6 +9,7 @@ import frappe
 from frappe import _
 
 from fossdoc_shop.hosting import cart, validate
+from fossdoc_shop.hosting import plan as plans
 
 PREPARING = "preparing"
 UPDATING = "updating"
@@ -62,10 +63,13 @@ def block(doc) -> dict | None:
 		"kind": word,
 		"address": f"https://{validate.derived_domain(doc.get(cart.SUBDOMAIN))}",
 		"choose": word in (NAME_LOST, REFUSED),
-		"valid_until": None,
+		"paid_until": None,
+		"paid_text": "",
 	}
-	if word in (ACTIVE, SUSPENDED):
-		data["valid_until"] = valid_until(doc.name)
+	if doc.get(cart.PAID_UNTIL):
+		# the end of what was paid for (the licence ends later, by the buffer: that date is not the customer's)
+		data["paid_until"] = doc.get(cart.PAID_UNTIL)
+		data["paid_text"] = paid_text_of(doc)
 	data["text"] = text(word)
 	return data
 
@@ -101,6 +105,67 @@ def badge_of(doc) -> tuple[str, str] | None:
 	if doc.get(cart.ACTION) == cart.UPDATE_LICENCE and word == PREPARING:
 		word = UPDATING
 	return badge(word)
+
+
+def paid_text(order, plan) -> str:
+	"""What the order paid for, in the words of the customer: "Оплата за місяць: N місць, до dd.mm.yyyy" (a renewal, or
+	added seats, say so). The end of the licence is never said, only the end of the paid period."""
+	from fossdoc_shop.hosting import store
+
+	months = store.settings()["rental_months"]
+	date = plan.paid_until.strftime("%d.%m.%Y")
+	paid = plans.rental_qty(order)
+	if plan.kind == plans.SEATS:
+		return (
+			_("Додаткові місця: {0}, оплата за місяць; оплачено до {1}").format(paid, date)
+			if months == 1
+			else _("Додаткові місця: {0}, оплата за {2} міс.; оплачено до {1}").format(paid, date, months)
+		)
+	if plan.kind == plans.RENEW:
+		return (
+			_("Продовження на місяць: {0} місць, до {1}").format(plan.seats, date)
+			if months == 1
+			else _("Продовження на {2} міс.: {0} місць, до {1}").format(plan.seats, date, months)
+		)
+	return (
+		_("Оплата за місяць: {0} місць, до {1}").format(plan.seats, date)
+		if months == 1
+		else _("Оплата за {2} міс.: {0} місць, до {1}").format(plan.seats, date, months)
+	)
+
+
+def paid_text_of(doc) -> str:
+	"""`paid_text` of the order from what it kept (empty while it kept nothing: an order that is not paid yet)."""
+	if not doc.get(cart.PAID_UNTIL):
+		return ""
+	return paid_text(
+		doc,
+		plans.Plan(
+			plans.kind_of(doc) or plans.NEW,
+			int(doc.get(cart.SEATS_AFTER) or 0),
+			doc.get(cart.PAID_UNTIL),
+		),
+	)
+
+
+def payment_text(doc) -> str:
+	"""The words of the payment for the gateway and the letter: "FossDoc: сервер <name>.fossdoc.com, N місць, 1 міс."
+	(a renewal: "..., продовження на місяць"; added seats: "..., додаткові місця: N"). Empty for an order that is not a rented
+	server."""
+	from fossdoc_shop.hosting import store
+
+	subdomain = doc.get(cart.SUBDOMAIN)
+	if not subdomain or not cart.hosted(doc):
+		return ""
+	months = store.settings()["rental_months"]
+	domain = validate.derived_domain(subdomain)
+	qty = plans.rental_qty(doc)
+	kind = plans.kind_of(doc)
+	if kind == plans.SEATS:
+		return _("FossDoc: сервер {0}, додаткові місця: {1}").format(domain, qty)
+	if kind == plans.RENEW:
+		return _("FossDoc: сервер {0}, {1} місць, продовження на місяць").format(domain, qty)
+	return _("FossDoc: сервер {0}, {1} місць, {2} міс.").format(domain, qty, months)
 
 
 def item_title(row) -> str:

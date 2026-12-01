@@ -47,10 +47,17 @@
   },
   {
    "fieldname": "rental_months",
-   "label": "Rental term, months",
+   "label": "Paid period, months",
    "fieldtype": "Int",
-   "default": "2",
-   "description": "How many months the licence of a paid server rental is valid, counted from the moment of payment. From 1 to 36; empty means 2."
+   "default": "1",
+   "description": "How many months one payment of a rented server pays for (the customer sees 'Paid until' that many months later). From 1 to 36; empty means 1."
+  },
+  {
+   "fieldname": "licence_buffer_months",
+   "label": "Licence buffer, months",
+   "fieldtype": "Int",
+   "default": "1",
+   "description": "Whole months that the end of the licence is after the end of the paid period, so that a late payment never stops the server. From 0 to 12; the customer never sees this date."
   },
   {
    "fieldname": "automatic_transport",
@@ -127,6 +134,7 @@
   "reservation_minutes",
   "max_reservations_per_account",
   "rental_months",
+  "licence_buffer_months",
   "automatic_transport",
   "hosting_token",
   "order_public_key",

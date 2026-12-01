@@ -212,3 +212,28 @@ QR коди,QR codes
 "Оплачено, ліцензія оновлюється","Paid, the licence is being updated"
 Сервер працює,The server works
 Потрібна увага,Needs attention
+Запас ліцензії: від 0 до {0} місяців.,Licence buffer: from 0 to {0} months.
+Кількість місць: на сервері має бути не менше двох.,Seats: the server must have at least two.
+Продовження оплачується за всі поточні місця сервера.,A renewal is paid for all the seats the server has now.
+Мінімальна кількість місць для нового сервера: 2.,The least number of seats of a new server is 2.
+"Додаткові місця: {0}, оплата за місяць; оплачено до {1}","Added seats: {0}, paid for a month; paid until {1}"
+"Додаткові місця: {0}, оплата за {2} міс.; оплачено до {1}","Added seats: {0}, paid for {2} months; paid until {1}"
+"Продовження на місяць: {0} місць, до {1}","Renewal for a month: {0} seats, until {1}"
+"Продовження на {2} міс.: {0} місць, до {1}","Renewal for {2} months: {0} seats, until {1}"
+"Оплата за місяць: {0} місць, до {1}","Payment for a month: {0} seats, until {1}"
+"Оплата за {2} міс.: {0} місць, до {1}","Payment for {2} months: {0} seats, until {1}"
+"FossDoc: сервер {0}, додаткові місця: {1}","FossDoc: server {0}, added seats: {1}"
+"FossDoc: сервер {0}, {1} місць, продовження на місяць","FossDoc: server {0}, {1} seats, renewal for a month"
+"FossDoc: сервер {0}, {1} місць, {2} міс.","FossDoc: server {0}, {1} seats, {2} months"
+Оплачено до,Paid until
+Новий сервер,New server
+Продовження на місяць,Renewal for a month
+Додаткові місця,Added seats
+Продовжити на місяць,Renew for a month
+Додати місця,Add seats
+Історія оплат,Payment history
+Дата,Date
+Оплата,Payment
+Сума,Amount
+"Кожна оплата — за один місяць. Продовження оплачується за всі місця сервера; додаткові місця — за один повний місяць, термін «Оплачено до» не змінюється.",Each payment is for one month. A renewal is paid for all the seats of the server; added seats are paid for one full month and the «Paid until» date does not change.
+Не вдалося почати оплату. Спробуйте ще раз.,The payment could not be started. Try again.
