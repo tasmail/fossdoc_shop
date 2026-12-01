@@ -101,6 +101,7 @@
 				{% if hosting.kind in ("active", "suspended") %}<a href="{{ hosting.address|e }}">{{ hosting.address|e }}</a>{% else %}{{ hosting.address|e }}{% endif %}</p>
 			<p class="mb-1" id="hosting-state">{{ hosting.text|e }}</p>
 			{% if hosting.valid_until %}<p class="mb-1 text-muted">{{ _("Діє до") }}: {{ frappe.utils.format_date(hosting.valid_until, 'medium') }}</p>{% endif %}
+			<p class="mb-1"><a id="hosting-my-servers" href="/my-servers">{{ _("Мої сервери") }}</a></p>
 			{% if hosting.choose %}
 			<form id="choose-name" class="form-inline mt-2" data-order="{{ doc.name|e }}" data-lang="{{ (doc.get('language') or '')|e }}">
 				<span class="mr-1">https://</span>

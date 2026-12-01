@@ -28,6 +28,7 @@ def get_context(context):
 		frappe.local.flags.redirect_location = "/login?redirect-to=/my-servers"
 		raise frappe.Redirect
 	context.no_cache = 1
+	context.show_sidebar = True  # the left menu of the portal, as on the pages of the orders
 	context.title = _("Мої сервери")
 	rows = servers.rows_of(frappe.session.user) if store.settings()["enabled"] else []
 	text = words()
