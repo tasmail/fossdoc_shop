@@ -211,7 +211,11 @@ class TestFields(CartCase):
 			(order.hosting_subdomain, order.hosting_org_name, order.hosting_admin_email), (GOOD, "Acme", A)
 		)
 		self.assertEqual(order.order_type, cart.CART_ORDER_TYPE)  # the check below keys on it
-		self.assertNotIn("hosting", str(frappe.get_hooks("doc_events")["Quotation"]))
+		# no hook copies the fields; the only hosting hook of the Quotation resets the marker (TestMarkerReset)
+		hooks = str(frappe.get_hooks("doc_events")["Quotation"]).replace(
+			"hosting.cart.reset_topup_marker", ""
+		)
+		self.assertNotIn("hosting", hooks)
 
 
 class TestSaveCartFields(CartCase):
@@ -382,11 +386,14 @@ class TestMarkerReset(CartCase):
 		doc.set("items", [])
 		for code, qty in items:
 			doc.append("items", {"item_code": code, "qty": qty, "rate": 10})
-		frappe.db.set_value("Quotation", doc.name, "order_type", "Sales")
 		doc.order_type = "Sales"
 		doc.flags.ignore_permissions = True
+		user = frappe.session.user
+		frappe.set_user("Administrator")  # Webshop saves inside `system_permissions()`
 		doc.save()
-		frappe.db.set_value("Quotation", doc.name, "order_type", cart.CART_ORDER_TYPE)
+		frappe.set_user(user)
+		frappe.db.set_value("Quotation", doc.name, "order_type", cart.CART_ORDER_TYPE, update_modified=False)
+		doc.reload()
 		return frappe.db.get_value("Quotation", doc.name, list(self.MARKER), as_dict=True)
 
 	def test_other_lines_of_a_marked_cart_end_the_marker_and_the_name_it_held(self):
