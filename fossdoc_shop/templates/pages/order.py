@@ -84,3 +84,6 @@ def get_context(context):
 	from fossdoc_shop.hosting import status
 
 	context.hosting = status.block(doc)
+	context.badge = status.badge_of(doc)  # the plain status of a rented server; None for any other document
+	for row in doc.get("items") or []:
+		row.customer_title = status.item_title(row)  # the name of the item, not the code of the shop

@@ -68,7 +68,6 @@
 КБ,KB
 Користувачів: {0},Users: {0}
 Користувачів з ЕЦП: {0},E-signature users: {0}
-Версія сервера: {0},Server version: {0}
 Модулі: {0},Modules: {0}
 Ліцензія FossDoc,FossDoc licence
 Платформа FossLook,FossLook platform
@@ -207,3 +206,9 @@ QR коди,QR codes
 Новий загальний розмір сервера і строк оплачуються як нова оренда; решта попередньої не переноситься.,The new total number of seats and the term are paid like a new rental; the rest of the old term is not carried over.
 Статус,Status
 Оренда сервера оформлюється окремим замовленням. Приберіть з кошика інші позиції і спробуйте ще раз.,A server rental is ordered on its own. Remove the other items from the cart and try again.
+Діє до: {0},Valid until: {0}
+Очікує оплати,Awaiting payment
+"Оплачено, сервер створюється","Paid, the server is being created"
+"Оплачено, ліцензія оновлюється","Paid, the licence is being updated"
+Сервер працює,The server works
+Потрібна увага,Needs attention

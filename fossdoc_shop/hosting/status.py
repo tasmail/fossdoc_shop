@@ -70,6 +70,55 @@ def block(doc) -> dict | None:
 	return data
 
 
+UNPAID = "unpaid"
+
+
+def badge(word: str) -> tuple[str, str]:
+	"""The plain status of the order of a server for the badge of the order page, with the colour of the pill: what the
+	customer needs to know, not the word of ERPNext for goods ("To Deliver and Bill")."""
+	return {
+		UNPAID: (_("Очікує оплати"), "orange"),
+		PREPARING: (_("Оплачено, сервер створюється"), "blue"),
+		UPDATING: (_("Оплачено, ліцензія оновлюється"), "blue"),
+		ACTIVE: (_("Сервер працює"), "green"),
+		SUSPENDED: (_("Призупинено"), "orange"),
+		REMOVED: (_("Видалено"), "darkgrey"),
+		NAME_LOST: (_("Потрібна увага"), "orange"),
+		REFUSED: (_("Потрібна увага"), "orange"),
+	}[word]
+
+
+def badge_of(doc) -> tuple[str, str] | None:
+	"""The badge of a submitted order of a rented server (text, colour), None for any other document: their badge is the
+	stock one. An order that is not paid yet is "awaiting payment"."""
+	if doc.get("doctype") != "Sales Order" or doc.get("docstatus") != 1 or not cart.hosted(doc):
+		return None
+	word = kind(doc.get(cart.STATE), doc.get(cart.INSTANCE))
+	if word is None:
+		word = UNPAID if not doc.get(cart.STATE) else None
+	if word is None:
+		return None
+	if doc.get(cart.ACTION) == cart.UPDATE_LICENCE and word == PREPARING:
+		word = UPDATING
+	return badge(word)
+
+
+def item_title(row) -> str:
+	"""The name of an item line of the portal for the customer: the name of the item and not its code. Only for the items of
+	the shop (FD-*): the first line of the description when the name is the code itself; any other line keeps the code."""
+	code = row.get("item_code") or ""
+	if not code.startswith("FD-"):
+		return code
+	name = (row.get("item_name") or "").strip()
+	if name and name != code:
+		return name
+	from frappe.utils import strip_html_tags
+
+	text = strip_html_tags(row.get("description") or "").replace("\r", "")
+	first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+	return first[:80] or code
+
+
 def text(word: str) -> str:
 	"""The customer's words for the block (Ukrainian source; ru and en by the translation files)."""
 	return {

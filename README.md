@@ -170,6 +170,16 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
     the switch. (2) The page uses the same portal menu (`show_sidebar`). (3) The status block of the order page of a server links to it.
     The link "Кабінет" in the header and the links in the price and cart pages belong to the site: the page address is `/my-servers`; the
     cart links use `fossdoc_shop.hosting.api.my_servers` and `save_cart_fields` / `save_cart_topup` as described above.
+  - Customer words on the order page of a rented server: the status badge is plain ("Очікує оплати", "Оплачено, сервер створюється",
+    "Оплачено, ліцензія оновлюється", "Сервер працює", "Потрібна увага"), not "To Deliver and Bill"; an item of the shop (`FD-*`) shows
+    its name (the name of the item, or the first line of its description when the name is the code), not the code; the breadcrumbs
+    are translated; the licence lines hold the users and, for a rental, "Діє до", and no version of the server. Orders that are not
+    a rented server keep the stock page.
+  - Starting the payment straight after the order is placed (for the cart script): open, as a page navigation (not an XHR),
+    `/api/method/erpnext.accounts.doctype.payment_request.payment_request.make_payment_request?dn=<SAL-ORD-...>&dt=Sales%20Order&submit_doc=1&order_type=Shopping%20Cart`
+    while logged in as the customer. It is the same call as the Pay button; `fossdoc_shop.overrides.make_payment_request` answers with
+    a redirect to the payment page of the gateway (and, when a payment is already in progress, to the page of the order). The order name
+    comes from the place-order call of Webshop (`webshop.webshop.shopping_cart.cart.place_order`).
   - The order page shows the address, the state in the customer's words and the end of the licence; a lost or refused name gets a form
     (`hosting.api.choose_name`).
 
