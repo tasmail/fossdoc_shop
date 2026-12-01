@@ -238,18 +238,6 @@ def backfill() -> int:
 		fields=["name", "first_order", "seats", "valid_until", "paid_until", "anchor_day"],
 		limit_page_length=0,
 	):
-		values = {}
-		if not row.seats:
-			values["seats"] = seats_of(row.first_order)
-		valid = row.valid_until or licence_end(row.first_order)
-		if not row.valid_until and valid:
-			values["valid_until"] = valid
-		if not row.paid_until and valid:
-			values["paid_until"] = plan.add_local_months(valid, -buffer)
-			values["anchor_day"] = plan.anchor_of(values["paid_until"])
-		if values:
-			frappe.db.set_value(store.DOCTYPE, row.name, values, update_modified=False)
-			count += 1
 		for order in frappe.get_all(
 			"Sales Order",
 			filters={
@@ -273,6 +261,18 @@ def backfill() -> int:
 					},
 					update_modified=False,
 				)
+		values = {}
+		if not row.seats:
+			values["seats"] = seats_of(row.first_order)
+		valid = row.valid_until or licence_end(row.first_order)
+		if not row.valid_until and valid:
+			values["valid_until"] = valid
+		if not row.paid_until and valid:
+			values["paid_until"] = plan.add_local_months(valid, -buffer)
+			values["anchor_day"] = plan.anchor_of(values["paid_until"])
+		if values:
+			frappe.db.set_value(store.DOCTYPE, row.name, values, update_modified=False)
+			count += 1
 	return count
 
 
@@ -333,9 +333,13 @@ def place_is_free(order: str, subdomain: str) -> bool:
 def release_topup(order: str) -> None:
 	"""The order is done (or given up): the place goes to the oldest paid order of the server that is not finished, if any."""
 	subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
-	frappe.db.sql("UPDATE `tabHosted Domain` SET topup_order = NULL WHERE topup_order = %s", (order,))
 	if not subdomain:
 		return
+	# by the primary key: no other server (and no other customer's row) is locked
+	frappe.db.sql(
+		"UPDATE `tabHosted Domain` SET topup_order = NULL WHERE name = %s AND topup_order = %s",
+		(subdomain, order),
+	)
 	waiting = unfinished_orders(subdomain, exclude=order)
 	if waiting:
 		frappe.db.set_value(store.DOCTYPE, subdomain, "topup_order", waiting[0], update_modified=False)

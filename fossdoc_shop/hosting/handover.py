@@ -375,6 +375,7 @@ def apply_result(
 				order
 			)  # the host sends the buyer nothing for a new licence: the shop says it is done
 	if moved and result == REFUSED:
+		plan.forget(order)  # a refused order is no longer the tail of its chain
 		servers.release_topup(
 			order
 		)  # the place of a refused payment goes to the next one at once, whoever refused

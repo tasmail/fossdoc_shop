@@ -433,11 +433,12 @@ def license_key() -> str:
 	return html.unescape(value).strip()
 
 
-def hosted_rental(order, paid_at: datetime | None = None) -> Rental | None:
+def hosted_rental(order, paid_at: datetime | None = None, planning: bool = False) -> Rental | None:
 	"""The terms of the rental licence of the order, or None when it is not a hosted rental: the order has a server
 	address AND the hosting is switched on. An older rental order and the "off" mode are left as they always were.
 	`paid_at` is the moment of the payment (UTC, no zone); the paid period counts from it and not from the time of the
-	call (hosting/plan.py: a new server, one more month, or added seats)."""
+	call (hosting/plan.py: a new server, one more month, or added seats). Only `planning` (the making of the licence of a payment)
+	takes the lock of the server and writes the moment of the payment; a read-only render uses what the order kept."""
 	if not order.get("hosting_subdomain"):
 		return None
 	from fossdoc_shop.hosting import plan, store
@@ -446,8 +447,14 @@ def hosted_rental(order, paid_at: datetime | None = None) -> Rental | None:
 	if not config["enabled"]:
 		return None
 	paid_at = paid_at or order.get("hosting_paid_at") or datetime.now(timezone.utc).replace(tzinfo=None)
-	made = plan.compute(order, paid_at)
+	made = plan.compute(order, paid_at, write=planning)
 	if made is None:
+		if (
+			not planning
+		):  # a render of an order that kept no plan: the users of its lines, no dates, no lock, no write
+			return Rental(
+				months=config["rental_months"], paid_at=paid_at, buffer=config["licence_buffer_months"]
+			)
 		return None  # no licence can be made for this order (hosting/plan.py): it is left to the owner, who is told
 	rental = Rental(
 		months=config["rental_months"],
@@ -461,13 +468,13 @@ def hosted_rental(order, paid_at: datetime | None = None) -> Rental | None:
 	return rental
 
 
-def order_spec(order, paid_at: datetime | None = None) -> Spec | None:
+def order_spec(order, paid_at: datetime | None = None, planning: bool = False) -> Spec | None:
 	version = license_version()
 	if not version or not license_key():
 		return None
 	lines = [{"item_code": row.item_code, "qty": row.qty} for row in order.get("items") or []]
 	owner = order.get("customer_name") or order.get("customer") or ""
-	rental = hosted_rental(order, paid_at)
+	rental = hosted_rental(order, paid_at, planning)
 	if rental and any(line["item_code"] == RENT_SEAT for line in lines):
 		owner = order.get("hosting_org_name") or owner
 	return spec_from_lines(lines, owner, version, rental)
@@ -508,7 +515,7 @@ def issue_for_order(order_name: str, paid_at: datetime | None = None) -> str | N
 	order = frappe.get_doc("Sales Order", order_name)
 	if paid_at is None:
 		paid_at = order.get("hosting_paid_at")
-	spec = order_spec(order, paid_at)
+	spec = order_spec(order, paid_at, planning=True)
 	if spec is None:
 		if order.get("hosting_action") == "update-licence":
 			order.add_comment(

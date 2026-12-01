@@ -233,6 +233,9 @@ class TestRenewal(PlanCase):
 				"paid_until": None,
 				"anchor_day": 0,
 				"valid_until": datetime(2026, 3, 28, 10, 30, 15),
+				"plan_order": None,  # a server of before: no tail of a chain
+				"plan_seats": 0,
+				"plan_paid_until": None,
 			},
 		)
 		doc = frappe._dict(
@@ -1195,3 +1198,162 @@ class TestThePatchOnASiteWithoutTheFields(PlanCase):
 		self.assertTrue(all(frappe.db.has_column("Sales Order", f) for f in fields))
 		self.assertIsNotNone(self.server()["paid_until"])
 		self.assertIsNotNone(frappe.db.get_value("Sales Order", order, cart.PAID_UNTIL))
+
+
+class TestTheTailOfTheChain(Chain):
+	"""The chain is kept in the Hosted Domain row and planned under its lock only (review): no Sales Order row is locked."""
+
+	def tail(self, name="tsth-acme"):
+		return frappe.db.get_value(
+			"Hosted Domain",
+			name,
+			["plan_order", "plan_seats", "plan_paid_until", "plan_anchor_day", "paid_until", "seats"],
+			as_dict=True,
+		)
+
+	def test_each_planned_order_becomes_the_tail_and_the_applied_row_is_separate_until_the_run_ends(self):
+		first_order = self.new_server(seats=3)
+		renew = self.unpaid("renew", 3)
+		self.pay_issue(renew, PAID + timedelta(days=3))
+
+		tail = self.tail()
+		self.assertEqual((tail["plan_order"], tail["plan_seats"]), (renew, 3))
+		self.assertEqual(tail["plan_paid_until"], datetime(2026, 3, 31, 10, 30, 15))
+		self.assertEqual(
+			tail["paid_until"], datetime(2026, 2, 28, 10, 30, 15)
+		)  # what the server runs has not moved
+		self.assertNotEqual(first_order, renew)
+		handover.handover(renew)
+		handover.mark(renew, "done")
+		tail = self.tail()
+		self.assertEqual(tail["paid_until"], datetime(2026, 3, 31, 10, 30, 15))  # applied now
+		self.assertEqual(tail["plan_order"], renew)  # and the tail was not touched by the run
+
+	def test_a_run_that_ends_never_clobbers_the_tail_that_a_later_payment_planned(self):
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(first, PAID + timedelta(days=3))
+		self.pay_issue(second, PAID + timedelta(days=4))
+		handover.handover(first)
+
+		handover.mark(first, "done")  # the earlier run ends after the later payment was planned
+
+		tail = self.tail()
+		self.assertEqual(
+			(tail["plan_order"], tail["plan_paid_until"]), (second, datetime(2026, 4, 30, 10, 30, 15))
+		)
+		self.assertEqual(
+			tail["paid_until"], datetime(2026, 3, 31, 10, 30, 15)
+		)  # the applied row is the first one's
+
+	def test_the_planning_read_is_one_statement_by_the_primary_key_of_the_server_row_and_no_other_row(self):
+		self.new_server(seats=3, done=False)
+		explain = frappe.db.sql("EXPLAIN " + plan.TAIL_SQL, ("tsth-acme",), as_dict=True)
+
+		self.assertEqual(len(explain), 1)
+		row = explain[0]
+		self.assertEqual(
+			(row["table"], row["type"], row["key"], str(row["rows"])),
+			("tabHosted Domain", "const", "PRIMARY", "1"),
+		)
+
+	def test_nothing_that_plans_locks_a_sales_order_row_and_every_write_of_the_server_row_is_by_its_name(
+		self,
+	):
+		import re
+		from pathlib import Path
+
+		root = Path(frappe.get_app_path("fossdoc_shop"))
+		planning = (root / "hosting" / "plan.py").read_text(encoding="utf-8")
+		for line in planning.split("\n"):
+			if "tabSales Order" in line:
+				self.assertNotIn(
+					"FOR UPDATE", line
+				)  # a locking read of orders would lock a scan: none is made here
+		statements = []
+		for name in ("plan.py", "servers.py", "handover.py", "store.py"):
+			text = (root / "hosting" / name).read_text(encoding="utf-8")
+			statements += re.findall(r"UPDATE `tabHosted Domain`[^\"]*\"", text)
+			statements += re.findall(r"UPDATE `tabHosted Domain`.*?WHERE[^\"]*", text, flags=re.DOTALL)
+		self.assertTrue(statements)
+		for statement in statements:
+			if "WHERE" in statement:
+				self.assertRegex(statement.split("WHERE", 1)[1], r"^\s*name = ", statement)
+
+	def test_a_run_that_ends_in_parallel_with_a_payment_of_the_same_server_neither_deadlocks_nor_loses_an_update(
+		self,
+	):
+		import threading
+		import time
+
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(first, PAID + timedelta(days=3))
+		handover.handover(first)
+		started = threading.Barrier(2)
+
+		def result():  # the run of the first ends: Sales Order, then the server row
+			started.wait(10)
+			handover.apply_result(first, "done", 0)
+
+		def payment():  # the second is paid: Sales Order, then the server row
+			started.wait(10)
+			licensing.issue_for_order(second, paid_at=PAID + timedelta(days=4))
+			handover.on_paid(
+				frappe._dict(reference_doctype="Sales Order", reference_name=second, name="PAY-2"),
+				PAID + timedelta(days=4),
+			)
+			time.sleep(0.3)
+
+		_results, errors = run_threads(frappe.local.site, [result, payment])
+
+		self.assertEqual(errors, [])
+		tail = self.tail()
+		self.assertEqual(
+			(tail["plan_order"], tail["plan_paid_until"]), (second, datetime(2026, 4, 30, 10, 30, 15))
+		)
+		self.assertEqual(
+			tail["paid_until"], datetime(2026, 3, 31, 10, 30, 15)
+		)  # the first one is applied, nothing was lost
+		self.assertEqual(self.hosting_state(first), "done")
+		self.assertEqual(self.hosting_state(second), "paid")
+
+	def test_a_refused_order_gives_the_tail_back_to_the_one_before_it_or_to_the_applied_row(self):
+		base = self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(first, PAID + timedelta(days=3))
+		self.pay_issue(second, PAID + timedelta(days=4))
+
+		for order in (first, second):
+			frappe.db.set_value("Sales Order", order, cart.STATE, "handed_over")  # at the host
+		self.assertTrue(handover.apply_result(second, "refused", 0, reason="x"))
+		self.assertEqual(self.tail()["plan_order"], first)
+		self.assertEqual(self.tail()["plan_paid_until"], datetime(2026, 3, 31, 10, 30, 15))
+		self.assertTrue(handover.apply_result(first, "refused", 0, reason="x"))
+		tail = self.tail()
+		self.assertEqual(tail["plan_order"], base)  # the order that made the server: the applied state again
+		self.assertEqual(tail["plan_paid_until"], datetime(2026, 2, 28, 10, 30, 15))
+		third = self.unpaid("renew", 3)
+		self.pay_issue(third, PAID + timedelta(days=9))
+		self.assertEqual(
+			self.kept(third)[cart.PAID_UNTIL], datetime(2026, 3, 31, 10, 30, 15)
+		)  # from the applied row again
+
+	def test_a_read_only_render_of_an_old_order_takes_no_lock_and_writes_nothing(self):
+		from unittest.mock import patch
+
+		order = self.new_server(seats=3, done=False)
+		frappe.db.set_value(
+			"Sales Order", order, {cart.PAID_UNTIL: None, cart.SEATS_AFTER: 0}
+		)  # an order of before: no plan
+		frappe.db.set_value("Sales Order", order, cart.PAID_AT, None)
+		before = frappe.db.get_value("Sales Order", order, [cart.PAID_AT, cart.PAID_UNTIL])
+
+		with patch.object(plan, "read_tail", side_effect=AssertionError("a lock was taken")):
+			info = licensing.license_info(
+				frappe._dict(reference_doctype="Sales Order", reference_name=order, get=lambda *a: None)
+			)
+
+		self.assertTrue(info["issued"])
+		self.assertEqual(info["lines"], ["Користувачів: 3"] if frappe.local.lang == "uk" else info["lines"])
+		self.assertEqual(frappe.db.get_value("Sales Order", order, [cart.PAID_AT, cart.PAID_UNTIL]), before)

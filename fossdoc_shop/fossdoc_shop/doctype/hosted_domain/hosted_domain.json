@@ -114,6 +114,37 @@
    "description": "The first paid day of the month: every end of the paid period is this day or the last day of a shorter month."
   },
   {
+   "fieldname": "plan_order",
+   "label": "Last planned order",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "description": "The tail of the chain of the orders of this server: the order that was planned last and what it leaves (the next order is planned from it). Read and written only under the lock of this row."
+  },
+  {
+   "fieldname": "plan_seats",
+   "label": "Seats after the last planned order",
+   "fieldtype": "Int",
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_paid_until",
+   "label": "Paid until after the last planned order",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_anchor_day",
+   "label": "Anchor day of the last planned order",
+   "fieldtype": "Int",
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_paid_at",
+   "label": "Moment of the last planned order",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
    "fieldname": "topup_order",
    "label": "New licence on its way",
    "fieldtype": "Link",
@@ -136,6 +167,11 @@
   "valid_until",
   "paid_until",
   "anchor_day",
+  "plan_order",
+  "plan_seats",
+  "plan_paid_until",
+  "plan_anchor_day",
+  "plan_paid_at",
   "topup_order"
  ],
  "permissions": [
