@@ -10,8 +10,10 @@ from fossdoc_shop.hosting import namecheck, reservation
 DOCTYPE = "Hosted Domain"
 SETTINGS = "Hosting Settings"
 LOCK_SECONDS = 10
-DEFAULT_RENTAL_MONTHS = 2  # used when the setting is empty or 0
-MAX_RENTAL_MONTHS = 36  # the upper bound of the term of one rental licence
+DEFAULT_RENTAL_MONTHS = 1  # used when the setting is empty or 0: one payment pays for one month
+MAX_RENTAL_MONTHS = 36  # the upper bound of the paid period of one payment
+DEFAULT_BUFFER_MONTHS = 1  # the licence ends this many months after the paid period
+MAX_BUFFER_MONTHS = 12
 DEFAULT_HANDOVER_ATTEMPTS = 5
 DEFAULT_ATTENTION_HOURS = 24
 _COLUMNS = ("status", "expires_at", "account", "org_name", "admin_email", "customer", "first_order")
@@ -35,6 +37,11 @@ def _stored_or(doctype: str, field: str) -> str:
 	return default_of(field) if value is None else value
 
 
+def _buffer(value) -> int:
+	"""0 is a value (no buffer); only a setting that was never saved is the default."""
+	return DEFAULT_BUFFER_MONTHS if value is None else int(value or 0)
+
+
 def settings() -> dict:
 	"""The switch and the limits, with the defaults of the plan for a value that is not set."""
 	get = frappe.db.get_single_value
@@ -44,6 +51,9 @@ def settings() -> dict:
 		"limit": int(get(SETTINGS, "max_reservations_per_account") or reservation.DEFAULT_LIMIT),
 		"rental_months": min(
 			max(int(get(SETTINGS, "rental_months") or DEFAULT_RENTAL_MONTHS), 1), MAX_RENTAL_MONTHS
+		),
+		"licence_buffer_months": min(
+			max(int(_buffer(_stored(SETTINGS, "licence_buffer_months"))), 0), MAX_BUFFER_MONTHS
 		),
 		"transport": "automatic" if get(SETTINGS, "automatic_transport") else "manual",
 		"host": (get(SETTINGS, "host") or "").strip(),

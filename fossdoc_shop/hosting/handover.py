@@ -15,6 +15,8 @@ The rules, in the order the code applies them:
   `blocked` is set only by the owner's mark `refused`.
 """
 
+from datetime import timedelta
+
 import frappe
 from frappe import _
 
@@ -22,6 +24,7 @@ from fossdoc_shop.hosting import (
 	cart,
 	namecheck,
 	package,
+	plan,
 	reservation,
 	servers,
 	state,
@@ -75,6 +78,10 @@ def on_paid(request, paid_at=None) -> None:
 
 
 def _on_paid(order: str, payment: str | None, paid_at) -> None:
+	# the plan of a payment of a server may have moved the moment of the payment after a later one (hosting/plan.py): keep it
+	kept = frappe.db.get_value("Sales Order", order, cart.PAID_AT)
+	if kept and paid_at and kept > paid_at:
+		paid_at = kept
 	# the guard of the double payment: the first call moves '' -> paid, a second one changes nothing
 	if not state.move(order, "paid", ("",), values={cart.PAID_AT: paid_at, cart.ATTEMPT: 0}):
 		state.comment(order, f"Second payment booked ({payment or 'a Payment Request'}).")
@@ -107,10 +114,9 @@ def _on_paid_update(order: str) -> None:
 	if not row or servers.base_state(row) not in servers.ACCEPTS:
 		state.move(order, "failed", ("paid",), values={cart.NOTE: "server_state"})
 		return
-	if not servers.claim_topup(order, subdomain):
-		state.move(order, "failed", ("paid",), values={cart.NOTE: "topup_in_flight"})
-		state.comment(order, "Another new licence of this server is on its way: the owner decides.")
-		return
+	servers.claim_topup(
+		order, subdomain
+	)  # the place for the next order; a second paid order waits for the first
 	enqueue_handover(order)
 
 
@@ -166,6 +172,8 @@ def enqueue_handover(order: str) -> None:
 def handover(order: str) -> str:
 	"""Claim the order, build the package and hand it over with the transport of the setting. Returns what happened
 	(for the tests): skipped | released | failed | refused | unknown | handed_over | started."""
+	if wait_for_earlier(order):
+		return "waiting"
 	attempt = state.claim(order)
 	if attempt is None:
 		return "skipped"
@@ -178,6 +186,35 @@ def handover(order: str) -> str:
 		result = release(order, attempt, "error", config)
 		frappe.db.commit()
 		return result
+
+
+def licence_ended_before_launch(order: str) -> bool:
+	"""Added seats that waited behind an earlier payment are checked again when they finally go: the end of the licence that they
+	carry must still be ahead (the plan checked it at the payment only). Then the owner is told instead of a doomed update."""
+	row = frappe.db.get_value(
+		"Sales Order", order, [cart.KIND, cart.PAID_UNTIL, cart.ANCHOR_DAY], as_dict=True
+	)
+	if not row or row[cart.KIND] != plan.SEATS or not row[cart.PAID_UNTIL]:
+		return False
+	buffer = store.settings()["licence_buffer_months"]
+	expires = plan.add_local_months(
+		row[cart.PAID_UNTIL], buffer, row[cart.ANCHOR_DAY] or plan.anchor_of(row[cart.PAID_UNTIL])
+	)
+	return expires <= state.utcnow() + timedelta(days=plan.MIN_LICENCE_DAYS)
+
+
+def wait_for_earlier(order: str) -> bool:
+	"""The host runs of one server go in the paid order and never two at once: an order whose earlier payment of the server is not
+	finished waits (no attempt is spent). When the earlier one waits for the owner (failed or unknown) the later one says so in its
+	note, so that the owner sees what holds it."""
+	earlier = servers.earlier_unfinished(order)
+	if not earlier:
+		return False
+	holding = frappe.db.get_value("Sales Order", earlier, cart.STATE) in ("failed", "unknown")
+	if holding and frappe.db.get_value("Sales Order", order, cart.NOTE) != "waits_for_earlier":
+		frappe.db.set_value("Sales Order", order, cart.NOTE, "waits_for_earlier", update_modified=False)
+		frappe.db.commit()
+	return True
 
 
 def _handover(order: str, attempt: int, config: dict) -> str:
@@ -197,6 +234,12 @@ def _handover(order: str, attempt: int, config: dict) -> str:
 		frappe.db.commit()
 		return result
 	frappe.db.commit()  # the licence that the build may have made
+	if licence_ended_before_launch(order):
+		result = finish(order, attempt, UNKNOWN, "licence_ended")
+		from fossdoc_shop.hosting import automatic
+
+		automatic.notify_review(order, "licence_ended")
+		return result
 	chosen, fallback = transport.get_transport(config["transport"])
 	note = "transport_fallback" if fallback else ""
 	prepared = chosen.prepare(made)
@@ -311,12 +354,30 @@ def apply_result(
 	and nothing moves a `done` order. `refused` blocks the name only when the owner marks it. Not committed here."""
 	if result not in RESULTS:
 		raise ValueError(result)
+	if result == REFUSED and not by_owner and plan.has_later(order):
+		# the host refused a payment that later payments of the server were planned on: it is HELD (like a failed one), the later
+		# ones wait for the owner (their note says so) and none of them runs with seats and dates that count this one
+		result, reason = FAILED, reason or "refused_mid_chain"
 	reason = (reason or "").strip()[:MAX_REASON] or None
 	values = {cart.NOTE: reason, **(fields or {})}  # `fields` (control fields) move together with the state
 	if result == DONE:
 		moved = state.move(order, DONE, FROM_STATES[DONE], values=values)  # any attempt: the server exists
 	else:
-		moved = state.move(order, result, FROM_STATES[result], attempt=attempt, values=values)
+		from_states = FROM_STATES[result]
+		if (
+			result == REFUSED
+			and by_owner
+			and frappe.db.get_value("Sales Order", order, cart.ACTION) == cart.UPDATE_LICENCE
+		):
+			from_states = (
+				*from_states,
+				"paid",
+			)  # a later payment that waits (held by an earlier one) can be refused by the owner
+		moved = state.move(order, result, from_states, attempt=attempt, values=values)
+		if moved and result == REFUSED and by_owner and plan.tail_is_later(order):
+			# a payment that planned a later order of the server committed after the check of `mark`: this one cannot be given up
+			frappe.db.rollback()
+			frappe.throw(_("Спочатку відхиліть пізніші замовлення цього сервера."), frappe.ValidationError)
 		if moved and result == REFUSED and by_owner:
 			frappe.db.sql(
 				"UPDATE `tabHosted Domain` SET status = %s WHERE name = %s AND first_order = %s",
@@ -326,19 +387,28 @@ def apply_result(
 		subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
 		tombstone(order, subdomain)
 		servers.record_done(order)
+		servers.wake_next(order)
 		if frappe.db.get_value("Sales Order", order, cart.ACTION) == cart.UPDATE_LICENCE:
 			topup_mail.enqueue(
 				order
 			)  # the host sends the buyer nothing for a new licence: the shop says it is done
-	if moved and result == REFUSED and by_owner:
-		servers.release_topup(order)
+	if moved and result == REFUSED:
+		plan.forget(order)  # a refused order is no longer the tail of its chain
+		servers.release_topup(
+			order
+		)  # the place of a refused payment goes to the next one at once, whoever refused
+		servers.wake_next(order)
 	if moved:
 		state.comment(order, f"Hosting: {result}" + (f" ({reason})" if by_owner and reason else ""))
 	return moved
 
 
 def mark(order: str, result: str, reason: str | None = None, attempt: int | None = None) -> bool:
-	"""The owner's mark on the hand-over page (System Manager only; checked by the page's methods)."""
+	"""The owner's mark on the hand-over page (System Manager only; checked by the page's methods). A payment of a server that a
+	LATER payment of the same server was planned after cannot be refused: the later one was built on it, so the owner refuses from
+	the end of the chain."""
+	if result == REFUSED and plan.has_later(order):
+		frappe.throw(_("Спочатку відхиліть пізніші замовлення цього сервера."), frappe.ValidationError)
 	if result == DONE:
 		return apply_result(order, DONE, by_owner=True, reason=reason)
 	if attempt is None:
@@ -346,7 +416,7 @@ def mark(order: str, result: str, reason: str | None = None, attempt: int | None
 	return apply_result(order, result, attempt, by_owner=True, reason=reason)
 
 
-def requeue_problem(order: str, claim: bool = False) -> str | None:
+def requeue_problem(order: str) -> str | None:
 	"""Why the order cannot be sent again (a word), None when it can. A new licence of a server that exists was paid for
 	a server of the account: before it goes out it must pass what it passed at the payment (the server is the account's,
 	is one that the host accepts and no other new licence is on its way), and one that was sent is never sent again."""
@@ -370,29 +440,23 @@ def requeue_problem(order: str, claim: bool = False) -> str | None:
 	server = servers.owned(row[cart.SUBDOMAIN], row["contact_email"])
 	if not server or servers.base_state(server) not in servers.ACCEPTS:
 		return "server_state"
-	if claim:
-		free = servers.claim_topup(order, row[cart.SUBDOMAIN])
-	else:
-		free = servers.place_is_free(order, row[cart.SUBDOMAIN])
-	return None if free else "topup_in_flight"
+	return "earlier" if servers.earlier_unfinished(order) else None
 
 
 REQUEUE_TEXTS = {
 	"update_sent": "This new licence was sent to the host before: it is never sent again. The customer orders it again.",
 	"server_state": "The server is not the customer's, or it is removed or still being made: the licence cannot be sent.",
-	"topup_in_flight": "Another new licence of this server is on its way: wait until it is done or refused.",
+	"earlier": "An earlier payment of this server is not finished: it goes first (the host runs of a server go in the paid order).",
 	"order": "No such order.",
 }
 
 
 def requeue(order: str) -> bool:
 	"""The owner sends a `failed` or `unknown` order through the hand-over again. False when it cannot go (see
-	`requeue_problem`); the place of a new licence is claimed here, so two cannot be on the way for one server."""
+	`requeue_problem`); an earlier unfinished payment of the same server holds it back."""
 	if frappe.db.get_value("Sales Order", order, cart.STATE) not in ("failed", "unknown"):
 		return False
-	subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
-	held = bool(subdomain) and frappe.db.get_value(store.DOCTYPE, subdomain, "topup_order") == order
-	if requeue_problem(order, claim=True):
+	if requeue_problem(order):
 		return False
 	row = frappe.db.get_value("Sales Order", order, [cart.RUN_ID], as_dict=True)
 	# the attempts start again: the first clean error after the owner's request must not end in `failed` at once
@@ -416,8 +480,6 @@ def requeue(order: str) -> bool:
 	if moved:
 		state.comment(order, "Hosting: hand-over requested again by the owner")
 		enqueue_handover(order)
-	elif not held:
-		servers.release_topup(order)  # the place was claimed for an order that did not move
 	return moved
 
 
@@ -465,6 +527,11 @@ def choose_name(order: str, subdomain: str) -> str:
 		if not row or row[cart.STATE] not in ("name_lost", "refused"):
 			frappe.throw(_("Для цього замовлення нову адресу обирати не потрібно."), frappe.ValidationError)
 		account = row.contact_email or ""
+		# The one place where a Hosted Domain row is locked BEFORE a Sales Order row: `claim_for_order` locks the row of the NEW
+		# name and then `state.move` (below) locks this order. It cannot invert with the rule "Sales Order, then Hosted Domain"
+		# of the plans and of the runs: this order is in `name_lost` or `refused`, so no payment is planned for it and no run of
+		# it ends (the paths that take the order first and the server of the order second), and the row of the new name is
+		# not the server row of any other order that is paid or running.
 		outcome = reservation.claim_for_order(
 			store.FrappeStore(),
 			account=account,

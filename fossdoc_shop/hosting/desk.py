@@ -46,7 +46,7 @@ def attention(row, at, limit_hours: int, dns_unknown: bool = False) -> str | Non
 		return status  # at once: the money is taken and the customer waits for the owner's help or his own choice
 	if dns_unknown and status in WAITING_FOR_PACKAGE:
 		return "dns_unknown"
-	if row.get(cart.NOTE) in ("transport_fallback", "launch_unknown"):
+	if row.get(cart.NOTE) in ("transport_fallback", "launch_unknown", "waits_for_earlier"):
 		return row.get(cart.NOTE)
 	if paid_at is None:
 		return None

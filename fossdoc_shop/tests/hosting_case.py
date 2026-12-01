@@ -14,7 +14,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, now_datetime, nowdate
 
 from fossdoc_shop import licensing
-from fossdoc_shop.hosting import cart, namecheck, store
+from fossdoc_shop.hosting import cart, namecheck, plan, store
 from fossdoc_shop.tests.test_licensing import key_xml
 
 PREFIX = "tsth"
@@ -106,6 +106,9 @@ class HostedCase(FrappeTestCase):
 
 		self.resolver = patch.object(namecheck, "lookup", resolve)
 		self.resolver.start()
+		# the days of the tests are UTC days unless a test says another zone of the site
+		self.zone = patch.object(plan, "site_zone", lambda: getattr(self, "site_zone", "UTC"))
+		self.zone.start()
 		# a fake transport is named by the word of `configure(transport=...)`
 		real_settings = store.settings
 
@@ -127,6 +130,7 @@ class HostedCase(FrappeTestCase):
 		self.enqueue.start()
 
 	def tearDown(self):
+		self.zone.stop()
 		self.settings_patch.stop()
 		self.resolver.stop()
 		self.enqueue.stop()

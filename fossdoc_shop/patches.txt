@@ -4,3 +4,4 @@
 fossdoc_shop.patches.drop_hosting_tags_and_ready_mail
 fossdoc_shop.patches.backfill_server_seats
 fossdoc_shop.patches.drop_server_version_from_orders
+fossdoc_shop.patches.monthly_payment_model

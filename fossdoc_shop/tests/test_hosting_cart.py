@@ -433,7 +433,7 @@ class TestOrderCheck(CartCase):
 
 			cart.check_order(order)
 
-			self.assertEqual([order.get(f) for f in cart.FIELDS], [None] * 5, order_type)
+			self.assertEqual([order.get(f) for f in cart.FIELDS], [None] * len(cart.FIELDS), order_type)
 
 	def test_a_purchase_with_stale_fields_is_not_a_hosted_order_and_keeps_its_letter_and_licence(self):
 		from fossdoc_shop import payment
@@ -504,6 +504,7 @@ class TestFreeze(CartCase):
 		cart.ADMIN_EMAIL: A,
 		cart.STATE: "",
 		cart.ACTION: "",
+		cart.KIND: "",
 	}
 
 	def edited(self, **changes):

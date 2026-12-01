@@ -26,9 +26,13 @@
 			{% elif order.hosting_update %}
 			<p style="margin:0 0 8px"><b>{{ _("Оплату отримано. Ліцензію вашого сервера оновлюємо; FossDoc надішле вам лист, коли вона буде оновлена.") }}</b></p>
 			<p style="margin:0">{{ _("Адреса вашого сервера:") }} <b>{{ order.hosting_address|e }}</b></p>
+			{% if order.hosting_payment_text %}<p style="margin:8px 0 0">{{ order.hosting_payment_text|e }}</p>{% endif %}
+			{% if order.hosting_paid_text %}<p style="margin:4px 0 0">{{ order.hosting_paid_text|e }}</p>{% endif %}
 			{% else %}
 			<p style="margin:0 0 8px"><b>{{ _("Оплату отримано. Ваш сервер створюється; FossDoc надішле вам лист, коли він буде готовий.") }}</b></p>
 			<p style="margin:0">{{ _("Адреса вашого сервера:") }} <b>{{ order.hosting_address|e }}</b></p>
+			{% if order.hosting_payment_text %}<p style="margin:8px 0 0">{{ order.hosting_payment_text|e }}</p>{% endif %}
+			{% if order.hosting_paid_text %}<p style="margin:4px 0 0">{{ order.hosting_paid_text|e }}</p>{% endif %}
 			{% endif %}
 		</div>
 		{% else %}

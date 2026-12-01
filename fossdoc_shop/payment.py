@@ -8,7 +8,7 @@ import re
 
 import frappe
 
-from fossdoc_shop.hosting import cart, validate
+from fossdoc_shop.hosting import cart, status, validate
 
 SUBJECT_MARK = "Оплату замовлення"
 
@@ -39,6 +39,9 @@ def payment_order(doc) -> dict | None:
 		"hosting_name_lost": bool(subdomain) and order.get("hosting_state") == "name_lost",
 		# a new licence (seats, term) of a server that exists: no server is being made
 		"hosting_update": bool(subdomain) and order.get("hosting_action") == "update-licence",
+		# what was paid, in the words of the gateway page ("FossDoc: сервер x.fossdoc.com, N місць, 1 міс.")
+		"hosting_payment_text": status.payment_text(order) if subdomain else "",
+		"hosting_paid_text": status.paid_text_of(order) if subdomain else "",
 		"items": [
 			{
 				"name": row.get("item_name") or row.get("item_code"),

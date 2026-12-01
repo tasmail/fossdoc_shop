@@ -104,6 +104,12 @@ def make_payment_request(**args):
 	order = frappe.get_doc(args["dt"], args["dn"])
 	if not has_website_permission(order, "read", frappe.session.user):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	if args["dt"] == "Sales Order" and not order.get("hosting_state"):
+		# a payment of a server is not started while another payment of the same server is paid and not finished
+		from fossdoc_shop.hosting import servers
+
+		if servers.in_flight_other(order.name):
+			frappe.throw(servers.problem_text("in_flight"), frappe.ValidationError)
 	user = frappe.session.user
 	# the card is charged for this customer: without it ERPNext takes the owner of the order, who is the
 	# administrator for a cart, and a gateway refuses "Administrator" as the e-mail of the payer
@@ -174,6 +180,21 @@ class PaymentRequest(_payment_request_class()):
 	needs rights that a portal user does not have: the page ended with a message that the user may not select or
 	read an account. ERPNext handles the guest in the same way (it books the payment as the administrator).
 	"""
+
+	def validate(self):
+		super().validate()
+		self.describe_for_the_payer()
+
+	def describe_for_the_payer(self):
+		"""The bank page shows the subject of the request: for a rented server it says which server, how many seats and what
+		was paid (a new server, a month, added seats) and not "Payment Request for SAL-ORD-..." (hosting/status.py)."""
+		if self.get("reference_doctype") != "Sales Order" or not self.get("reference_name"):
+			return
+		from fossdoc_shop.hosting import status
+
+		text = status.payment_text(frappe.get_doc("Sales Order", self.reference_name))
+		if text:
+			self.subject = text[:140]
 
 	def set_as_paid(self):
 		user = frappe.session.user

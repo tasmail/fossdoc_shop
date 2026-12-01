@@ -62,7 +62,8 @@ class TestCustomerBlock(HostedCase):
 					use_language(self, lang)
 					self.assertEqual(status.text(word), expected)
 
-	def test_an_active_server_shows_its_address_and_the_end_of_the_licence_and_nothing_personal(self):
+	def test_an_active_server_shows_its_address_and_the_paid_end_and_nothing_personal(self):
+		use_language(self, "uk")
 		order = self.make_order()
 		self.pay(order)
 		handover.handover(order)
@@ -73,16 +74,25 @@ class TestCustomerBlock(HostedCase):
 
 		self.assertEqual(block["kind"], "active")
 		self.assertEqual(block["address"], "https://tsth-acme.fossdoc.com")
-		self.assertGreater(block["valid_until"], state.utcnow() + timedelta(days=50))
+		self.assertGreater(block["paid_until"], state.utcnow() + timedelta(days=27))
+		self.assertLess(
+			block["paid_until"], state.utcnow() + timedelta(days=32)
+		)  # one month, not the licence (with its buffer)
+		self.assertNotIn("valid_until", block)  # the end of the licence is never the customer's
+		self.assertRegex(block["paid_text"], r"^Оплата за місяць: 3 місць, до \d\d\.\d\d\.\d{4}$")
 		self.assertFalse(block["choose"])
 		self.assertNotIn(ADMIN, json.dumps(block, default=str))
 		self.assertNotIn("Acme", json.dumps(block, default=str))
 
-	def test_a_preparing_order_has_no_end_date_and_a_lost_name_offers_the_choice(self):
+	def test_a_preparing_order_shows_what_it_paid_and_a_lost_name_offers_the_choice(self):
 		order = self.make_order()
 		self.pay(order)
+		from fossdoc_shop import licensing
+
+		licensing.issue_for_order(order)  # the payment makes the licence, and with it the plan of the order
 		block = status.block(self.load(order))
-		self.assertEqual((block["kind"], block["valid_until"], block["choose"]), ("preparing", None, False))
+		self.assertEqual((block["kind"], block["choose"]), ("preparing", False))
+		self.assertIsNotNone(block["paid_until"])  # paid: the plan was kept with the licence
 
 		lost = self.make_order("tsth-lost")
 		frappe.db.set_value(
@@ -92,7 +102,7 @@ class TestCustomerBlock(HostedCase):
 		self.pay(lost)
 		self.assertTrue(status.block(self.load(lost))["choose"])
 
-	def test_a_licence_file_that_cannot_be_read_gives_no_end_date_and_does_not_break_the_page(self):
+	def test_a_licence_file_that_cannot_be_read_does_not_break_the_page_the_paid_end_is_on_the_order(self):
 		order = self.make_order()
 		self.pay(order)
 		handover.handover(order)
@@ -100,7 +110,8 @@ class TestCustomerBlock(HostedCase):
 		with patch("fossdoc_shop.licensing.issued_file", side_effect=RuntimeError("disk")):
 			block = status.block(self.load(order))
 
-		self.assertEqual((block["kind"], block["valid_until"]), ("active", None))
+		self.assertEqual(block["kind"], "active")
+		self.assertIsNotNone(block["paid_until"])  # the page reads no file for it
 
 	def test_an_order_that_is_not_a_rented_server_has_no_block(self):
 		purchase = self.make_order("tsth-buy", items=(("FD-SEAT", 2),))
@@ -493,7 +504,10 @@ class TestFreeze(HostedCase):
 
 		cart.clear_stale_fields(doc)
 
-		self.assertEqual([doc.get(f) for f in (*cart.FIELDS, *cart.CONTROL_FIELDS)], [None] * 18)
+		self.assertEqual(
+			[doc.get(f) for f in (*cart.FIELDS, *cart.CONTROL_FIELDS)],
+			[None] * len((*cart.FIELDS, *cart.CONTROL_FIELDS)),
+		)
 		self.assertLessEqual(frappe.db.get_value("Hosted Domain", "tsth-cart", "expires_at"), state.now())
 
 	def test_the_payment_request_hook_calls_the_hand_over_before_the_letter_with_the_time_of_the_payment(
@@ -536,18 +550,23 @@ class TestBlockTemplate(HostedCase):
 		doc = frappe._dict(name="SAL-ORD-1", language="uk", get=lambda key, default=None: "uk")
 		return frappe.render_template(fragment, {"hosting": hosting or None, "doc": doc})
 
-	def test_an_active_server_is_a_link_with_the_end_date_and_has_no_form(self):
+	def test_an_active_server_is_a_link_with_the_paid_end_and_has_no_form(self):
+		use_language(self, "uk")
 		html = self.block(
 			kind="active",
 			address="https://a.fossdoc.com",
 			text="Працює",
 			choose=False,
-			valid_until=datetime(2027, 1, 31),
+			paid_until=datetime(2027, 1, 31),
+			paid_text="Оплата за місяць: 3 місць, до 31.01.2027",
 		)
 
 		self.assertIn('href="https://a.fossdoc.com"', html)
 		self.assertIn("Працює", html)
 		self.assertIn("2027", html)
+		self.assertIn("Оплачено до", html)
+		self.assertIn("Оплата за місяць: 3 місць", html)
+		self.assertNotIn("Діє до", html)  # the end of the licence is never said
 		self.assertNotIn("choose-name", html)
 
 	def test_a_lost_name_shows_the_form_that_posts_to_the_method_of_the_shop_and_the_name_is_not_a_link(self):
@@ -556,7 +575,7 @@ class TestBlockTemplate(HostedCase):
 			address="https://a.fossdoc.com",
 			text="Оплату отримано.",
 			choose=True,
-			valid_until=None,
+			paid_until=None,
 		)
 
 		self.assertIn('id="choose-name"', html)
@@ -569,7 +588,7 @@ class TestBlockTemplate(HostedCase):
 			address="https://a.fossdoc.com",
 			text="<script>x</script>",
 			choose=False,
-			valid_until=None,
+			paid_until=None,
 		)
 
 		self.assertNotIn("<script>x", html)

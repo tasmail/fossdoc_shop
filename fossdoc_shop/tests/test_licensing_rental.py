@@ -467,9 +467,9 @@ class TestHostedRentalOrder(FakeSettingsMixin, FrappeTestCase):
 		self.assertEqual(root.findtext("l:Info/l:LicenseOwner", namespaces=NS), "ТОВ Акме")
 		self.assertIsNone(root.find("l:Info/l:ExpireDateNotProlongable", NS))
 		end = datetime.strptime(root.findtext("l:Info/l:ExpireDate", namespaces=NS), licensing.EXPIRE_FORMAT)
-		self.assertTrue(before + timedelta(days=58) <= end <= after + timedelta(days=62))  # two months
-		self.assertGreaterEqual(end - licensing.relativedelta(months=2), before)
-		self.assertLessEqual(end - licensing.relativedelta(months=2), after)
+		# two months paid (the setting) and the buffer of one month: the licence ends three months after the payment
+		self.assertGreaterEqual(end - licensing.relativedelta(months=3), before)
+		self.assertLessEqual(end - licensing.relativedelta(months=3), after)
 
 	def test_a_repeat_of_the_hook_gives_the_same_file_and_no_duplicate(self):
 		self.use_hosting(enabled=1, months=2)
@@ -492,7 +492,9 @@ class TestHostedRentalOrder(FakeSettingsMixin, FrappeTestCase):
 		root = self.licence(licensing.issue_for_order(order.name))
 
 		end = datetime.strptime(root.findtext("l:Info/l:ExpireDate", namespaces=NS), licensing.EXPIRE_FORMAT)
-		self.assertTrue(before + timedelta(days=148) <= end <= before + timedelta(days=156))  # five months
+		self.assertTrue(
+			before + timedelta(days=178) <= end <= before + timedelta(days=188)
+		)  # five months and the buffer
 
 	def test_the_owner_is_the_customer_when_the_order_has_no_name_of_the_organisation(self):
 		self.use_hosting(enabled=1)
@@ -562,13 +564,13 @@ class TestRentalMonthsSetting(FakeSettingsMixin, FrappeTestCase):
 		frappe.db.set_single_value("Hosting Settings", "rental_months", before)
 		frappe.clear_cache(doctype="Hosting Settings")
 
-	def test_the_default_is_two_months(self):
+	def test_the_default_is_one_month(self):
 		field = frappe.get_meta("Hosting Settings").get_field("rental_months")
-		self.assertEqual((field.fieldtype, str(field.default)), ("Int", "2"))
+		self.assertEqual((field.fieldtype, str(field.default)), ("Int", "1"))
 		self.use_hosting(enabled=0, months=0)  # a value that was never set reads as the default of the plan
 		from fossdoc_shop.hosting import store
 
-		self.assertEqual(store.settings()["rental_months"], 2)
+		self.assertEqual(store.settings()["rental_months"], 1)
 
 	def test_a_term_below_one_month_is_refused_and_a_valid_one_is_kept(self):
 		for bad in (-3, 37, 1000):
@@ -587,5 +589,5 @@ class TestRentalMonthsSetting(FakeSettingsMixin, FrappeTestCase):
 
 	def test_the_field_is_on_the_web_form_of_the_settings_with_a_plain_description(self):
 		field = frappe.get_meta("Hosting Settings").get_field("rental_months")
-		self.assertEqual(field.label, "Rental term, months")
+		self.assertEqual(field.label, "Paid period, months")
 		self.assertNotIn("frappe", (field.description or "").lower())

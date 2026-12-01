@@ -97,7 +97,52 @@
    "label": "Valid until",
    "fieldtype": "Datetime",
    "read_only": 1,
-   "description": "The end of the licence that the server runs now; set when a licence is installed."
+   "description": "The end of the licence that the server runs now (the paid end plus the buffer); never shown to the customer."
+  },
+  {
+   "fieldname": "paid_until",
+   "label": "Paid until",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "description": "The end of the paid period: what the customer sees. The licence ends later, by the buffer (Valid until)."
+  },
+  {
+   "fieldname": "anchor_day",
+   "label": "Day of the month of the paid end",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "description": "The first paid day of the month: every end of the paid period is this day or the last day of a shorter month."
+  },
+  {
+   "fieldname": "plan_order",
+   "label": "Last planned order",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "description": "The tail of the chain of the orders of this server: the order that was planned last and what it leaves (the next order is planned from it). Read and written only under the lock of this row."
+  },
+  {
+   "fieldname": "plan_seats",
+   "label": "Seats after the last planned order",
+   "fieldtype": "Int",
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_paid_until",
+   "label": "Paid until after the last planned order",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_anchor_day",
+   "label": "Anchor day of the last planned order",
+   "fieldtype": "Int",
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_paid_at",
+   "label": "Moment of the last planned order",
+   "fieldtype": "Datetime",
+   "read_only": 1
   },
   {
    "fieldname": "topup_order",
@@ -120,6 +165,13 @@
   "dns_check",
   "seats",
   "valid_until",
+  "paid_until",
+  "anchor_day",
+  "plan_order",
+  "plan_seats",
+  "plan_paid_until",
+  "plan_anchor_day",
+  "plan_paid_at",
   "topup_order"
  ],
  "permissions": [

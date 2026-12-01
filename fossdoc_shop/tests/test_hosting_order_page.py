@@ -68,7 +68,9 @@ class TestTheBadge(HostedCase):
 		self.pay(first)
 		handover.handover(first)
 		handover.mark(first, "done")
-		new = self.make_order("tsth-first", reserve=False, hosting_action=cart.UPDATE_LICENCE)
+		new = self.make_order(
+			"tsth-first", reserve=False, hosting_action=cart.UPDATE_LICENCE, hosting_kind="renew"
+		)
 		self.pay(new)
 
 		self.assertEqual(self.badge(new), "Оплачено, ліцензія оновлюється")
@@ -149,22 +151,16 @@ class TestTheLicenceBlock(HostedCase):
 			)
 		return licensing.Spec(owner="Firm", users=7, version="7.4", tags=["History"])
 
-	def test_the_lines_for_the_customer_have_the_users_and_for_a_rental_the_end_and_no_version(self):
-		for lang, (users, until) in {
-			"uk": ("Користувачів: 7", "Діє до: 28.01.2027"),
-			"ru": ("Пользователей: 7", "Действует до: 28.01.2027"),
-			"en": ("Users: 7", "Valid until: 28.01.2027"),
-		}.items():
+	def test_the_lines_for_the_customer_have_the_users_and_never_a_version_or_the_end_of_the_licence(self):
+		for lang, users in {"uk": "Користувачів: 7", "ru": "Пользователей: 7", "en": "Users: 7"}.items():
 			use_language(self, lang)
 			rental = self.spec(True).lines()
 			with self.subTest(lang):
-				self.assertEqual(rental[0], users)
-				self.assertIn(until, rental)
+				self.assertEqual(rental, [users])
 				text = " ".join(rental + self.spec(False).lines())
 				self.assertNotIn("7.4", text)
-				for word in ("Версі", "Версия", "version", "Version"):
+				for word in ("Версі", "Версия", "version", "Version", "Діє до", "Valid until", "2027"):
 					self.assertNotIn(word, text)
-		self.assertFalse(any("Діє" in line for line in self.spec(False).lines()))  # a purchase has no end
 
 	def test_the_version_is_still_in_the_licence_file(self):
 		self.assertIn(b"<Version>7.4</Version>", licensing.generate(self.spec(True), _key()))
@@ -193,9 +189,10 @@ class TestTheServersPageTexts(HostedCase):
 
 		texts = set(re.findall(r'_\("([^"]+)"\)', html + code))
 		self.assertIn(
-			"Новий загальний розмір сервера і строк оплачуються як нова оренда; решта попередньої не переноситься.",
+			"Кожна оплата — за один місяць. Продовження оплачується за всі місця сервера; додаткові місця — за один повний місяць, термін «Оплачено до» не змінюється.",
 			texts,
 		)
+		self.assertNotIn("Діє до", texts)
 		for lang in ("ru", "en"):
 			rows = {
 				r[0]: r[1]
@@ -205,7 +202,13 @@ class TestTheServersPageTexts(HostedCase):
 			for text in texts:
 				with self.subTest(lang=lang, text=text[:30]):
 					self.assertTrue(rows.get(text), text)
-					if text not in ("Сервер", "Статус"):  # the same word in Russian
+					if text not in (
+						"Сервер",
+						"Статус",
+						"Дата",
+						"Оплата",
+						"Оплачено до",
+					):  # the same words in Russian
 						self.assertNotEqual(rows[text], text)
 
 

@@ -28,8 +28,10 @@ ACTION = (
 	"hosting_action"  # "" or deploy: a new server; update-licence: a new licence of a server the account owns
 )
 DEPLOY, UPDATE_LICENCE = "deploy", "update-licence"
+KIND = "hosting_kind"  # of an update-licence order: renew (one more month, the same seats) or seats (added seats)
+KINDS = ("renew", "seats")
 # every hosting field of an order: all of them are frozen once a Payment Request exists
-FIELDS = (SUBDOMAIN, ORG_NAME, ADMIN_EMAIL, STATE, ACTION)
+FIELDS = (SUBDOMAIN, ORG_NAME, ADMIN_EMAIL, STATE, ACTION, KIND)
 STATES = (
 	"paid",
 	"handing_over",
@@ -51,6 +53,9 @@ LEASE = "hosting_lease_until"
 PAID_AT = "hosting_paid_at"  # the moment of the payment, UTC (the rental licence counts its term from it)
 NOTE = "hosting_note"  # the last reason of a failure or of the owner's mark: a code or a short text, no addresses
 # the run of the automatic transport (the workflow run at the hosting that makes this order's server)
+SEATS_AFTER = "hosting_seats_after"  # the seats of the server after this order (kept, so the history needs no recomputing)
+ANCHOR_DAY = "hosting_anchor_day"  # the day of the month of every end of the paid period (the first paid day)
+PAID_UNTIL = "hosting_paid_until"  # the end of the paid period after this order: what the customer sees
 RUN_ID = "hosting_run_id"
 OLD_RUN_ID = "hosting_old_run_id"  # the run of the earlier send of the order (kept at GitHub), never taken for the new one
 RUN_URL = "hosting_run_url"  # the page of the run at GitHub: no secret in it
@@ -77,6 +82,9 @@ CONTROL_FIELDS = (
 	LEASE,
 	PAID_AT,
 	NOTE,
+	SEATS_AFTER,
+	PAID_UNTIL,
+	ANCHOR_DAY,
 	RUN_ID,
 	OLD_RUN_ID,
 	RUN_URL,
@@ -143,7 +151,16 @@ def ensure_fields():
 			"label": "Hosting action",
 			"insert_after": STATE,
 			"read_only": 1,
-			"description": "update-licence: the order is a new licence (seats, term) of the server named in Server address.",
+			"description": "update-licence: the order is a new licence (one more month, or more seats) of the server named in Server address.",
+		},
+		{
+			"fieldname": KIND,
+			"fieldtype": "Select",
+			"options": "\n" + "\n".join(KINDS),
+			"label": "Hosting order kind",
+			"insert_after": ACTION,
+			"read_only": 1,
+			"description": "renew: one more month with the same seats; seats: added seats for one month.",
 		},
 	]
 	control = [
@@ -151,7 +168,7 @@ def ensure_fields():
 			"fieldname": "hosting_control_section",
 			"fieldtype": "Section Break",
 			"label": "Server hand-over",
-			"insert_after": ACTION,
+			"insert_after": KIND,
 			"collapsible": 1,
 		},
 		{
@@ -201,11 +218,35 @@ def ensure_fields():
 			"no_copy": 1,
 		},
 		{
+			"fieldname": SEATS_AFTER,
+			"fieldtype": "Int",
+			"label": "Seats of the server after this order",
+			"insert_after": NOTE,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": PAID_UNTIL,
+			"fieldtype": "Datetime",
+			"label": "Paid until after this order",
+			"insert_after": SEATS_AFTER,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": ANCHOR_DAY,
+			"fieldtype": "Int",
+			"label": "Day of the month of the paid end",
+			"insert_after": PAID_UNTIL,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
 			"fieldname": RUN_STATE,
 			"fieldtype": "Select",
 			"options": "\n" + "\n".join(RUN_STATES),
 			"label": "Hosting run state",
-			"insert_after": NOTE,
+			"insert_after": ANCHOR_DAY,
 			"read_only": 1,
 			"no_copy": 1,
 		},
@@ -287,6 +328,32 @@ def check_rental_only(codes) -> None:
 
 	if licensing.foreign_rental_codes(codes):
 		frappe.throw(rental_only_text(), frappe.ValidationError)
+
+
+MIN_SEATS = 2  # a new server has at least two seats (hosting/plan.py)
+
+
+def min_seats_text() -> str:
+	return _("Мінімальна кількість місць для нового сервера: 2.")
+
+
+def check_min_seats(qty: int) -> None:
+	"""A new server needs at least two seats and has at most `plan.MAX_SEATS`; the order and the name step of the cart refuse
+	other numbers."""
+	from fossdoc_shop.hosting import plan
+
+	if qty < MIN_SEATS:
+		frappe.throw(min_seats_text(), frappe.ValidationError)
+	if qty > plan.MAX_SEATS:
+		frappe.throw(
+			_("Максимальна кількість місць на сервері: {0}.").format(plan.MAX_SEATS), frappe.ValidationError
+		)
+
+
+def quotation_rental_qty(name: str) -> int:
+	return int(
+		sum(frappe.get_all("Quotation Item", filters={"parent": name, "item_code": RENTAL_ITEM}, pluck="qty"))
+	)
 
 
 def quotation_codes(name: str) -> list[str]:
@@ -429,6 +496,9 @@ def check_cart_order(doc, user: str):
 	check_rental_only(codes_of(doc))
 	if doc.get(ACTION) == UPDATE_LICENCE:
 		return check_topup_order(doc, user)
+	check_min_seats(
+		sum(int(row.get("qty") or 0) for row in doc.get("items") or [] if row.get("item_code") == RENTAL_ITEM)
+	)
 	subdomain = doc.get(SUBDOMAIN) or ""
 	if not subdomain:
 		frappe.throw(_("Оберіть адресу сервера перед оформленням замовлення."), frappe.ValidationError)
@@ -470,13 +540,15 @@ def check_topup_order(doc, user: str):
 	"""A new licence (more or fewer seats, a new term) for a server of the account: the name and the organisation are
 	the server's own, never typed again, and the server must be in a state that the host accepts, with no other new
 	licence on its way."""
-	from fossdoc_shop.hosting import servers
+	from fossdoc_shop.hosting import plan, servers
 
 	subdomain = doc.get(SUBDOMAIN) or ""
 	server = servers.owned(subdomain, user)
 	if not server:
 		frappe.throw(_("Ця адреса недоступна. Оберіть іншу."), frappe.ValidationError)
-	problem = servers.topup_problem(server)
+	problem = servers.topup_problem(server) or servers.kind_problem(
+		server, doc.get(KIND) or "", plan.rental_qty(doc)
+	)
 	if problem:
 		frappe.throw(servers.problem_text(problem), frappe.ValidationError)
 	email = doc.get(ADMIN_EMAIL) or user

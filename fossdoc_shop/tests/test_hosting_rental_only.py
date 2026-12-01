@@ -78,20 +78,21 @@ class TestTheCart(RentalOnlyCase):
 			patch.object(api.cart, "open_cart_quotation", return_value="QTN-X"),
 			patch.object(api.cart, "quotation_has_rental", return_value=True),
 			patch.object(api.cart, "quotation_codes", return_value=codes),
+			patch.object(api.cart, "quotation_rental_qty", return_value=3),
 		)
 
 	def test_the_name_step_refuses_a_cart_with_another_line_and_reserves_nothing(self):
 		use_language(self, "uk")
-		first, second, third = self.with_cart([RENTAL, OTHER_LINE])
-		with first, second, third, self.assertRaises(frappe.ValidationError) as caught:
+		first, second, third, fourth = self.with_cart([RENTAL, OTHER_LINE])
+		with first, second, third, fourth, self.assertRaises(frappe.ValidationError) as caught:
 			api.save_cart_fields("tsth-fresh9", "Acme")
 
 		self.assertIn(TEXTS["uk"], str(caught.exception))
 		self.assertFalse(frappe.db.exists("Hosted Domain", "tsth-fresh9"))
 
 	def test_the_name_step_takes_a_cart_with_the_rental_and_neutral_lines(self):
-		first, second, third = self.with_cart([RENTAL, "FD-DB-mysql", "FD-SRV-x"])
-		with first, second, third:
+		first, second, third, fourth = self.with_cart([RENTAL, "FD-DB-mysql", "FD-SRV-x"])
+		with first, second, third, fourth:
 			api.save_cart_fields("tsth-fresh9", "Acme")
 
 		self.assertEqual(frappe.db.get_value("Hosted Domain", "tsth-fresh9", "status"), "reserved")
@@ -104,13 +105,13 @@ class TestTheCart(RentalOnlyCase):
 		handover.mark(order, "done")
 		frappe.set_user(ADMIN)
 		use_language(self, "ru")
-		first, second, third = self.with_cart([RENTAL, OTHER_LINE])
-		with first, second, third, self.assertRaises(frappe.ValidationError) as caught:
+		first, second, third, fourth = self.with_cart([RENTAL, OTHER_LINE])
+		with first, second, third, fourth, self.assertRaises(frappe.ValidationError) as caught:
 			api.save_cart_topup("tsth-acme")
 
 		self.assertIn(TEXTS["ru"], str(caught.exception))
-		first, second, third = self.with_cart([RENTAL])
-		with first, second, third, patch.object(frappe.db, "set_value"):
+		first, second, third, fourth = self.with_cart([RENTAL])
+		with first, second, third, fourth, patch.object(frappe.db, "set_value"):
 			self.assertTrue(api.save_cart_topup("tsth-acme")["cart"])
 
 

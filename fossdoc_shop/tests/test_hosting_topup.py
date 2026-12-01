@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import frappe
 
-from fossdoc_shop.hosting import api, automatic, cart, desk, handover, package, servers, state, status
+from fossdoc_shop.hosting import api, automatic, cart, desk, handover, package, servers, status
 from fossdoc_shop.tests.hosting_case import ADMIN, OTHER, RENTAL, HostedCase
 from fossdoc_shop.tests.seed import use_language
 from fossdoc_shop.tests.test_hosting_automatic import RUN, AutomaticCase
@@ -30,16 +30,20 @@ class TopupCase(HostedCase):
 		frappe.db.commit()
 		return order
 
-	def topup(self, name="tsth-acme", seats=5, account=ADMIN, **fields):
-		"""The order of the cart that is a new licence of the server `name`."""
+	def topup(self, name="tsth-acme", seats=2, account=ADMIN, kind="seats", **fields):
+		"""The order of the cart that is a payment for the server `name`: `seats` ADDED seats (kind seats), or a renewal (kind
+		renew: the line is the seats the server has now, whatever `seats` says)."""
 		fields.setdefault("hosting_action", cart.UPDATE_LICENCE)
+		fields.setdefault("hosting_kind", kind)
+		if kind == "renew":
+			seats = int(frappe.db.get_value("Hosted Domain", name, "seats") or 3)
 		return self.make_order(name, account=account, items=((RENTAL, seats),), reserve=False, **fields)
 
 	def server(self, name="tsth-acme"):
 		return frappe.db.get_value(
 			"Hosted Domain",
 			name,
-			["seats", "valid_until", "topup_order", "status", "first_order"],
+			["seats", "valid_until", "paid_until", "topup_order", "status", "first_order"],
 			as_dict=True,
 		)
 
@@ -55,7 +59,7 @@ class TestServersOfAnAccount(TopupCase):
 		self.assertEqual((rows["tsth-one"]["seats"], rows["tsth-two"]["seats"]), (3, 7))
 		for row in rows.values():
 			self.assertEqual((row["state"], row["can_change"]), ("active", True))
-			self.assertIsNotNone(row["valid_until"])
+			self.assertIsNotNone(row["paid_until"])
 			self.assertEqual(row["address"], f"https://{row['subdomain']}.fossdoc.com")
 
 	def test_a_server_that_is_not_done_is_creating_and_cannot_be_changed(self):
@@ -126,7 +130,7 @@ class TestBackfill(TopupCase):
 
 		row = self.server("tsth-old")
 		self.assertEqual(row["seats"], 6)
-		self.assertIsNotNone(row["valid_until"])
+		self.assertIsNotNone(row["paid_until"])
 		with (
 			patch.object(status, "valid_until", side_effect=AssertionError("a licence file was read")),
 			patch.object(servers, "seats_of", side_effect=AssertionError("an order was summed")),
@@ -197,13 +201,16 @@ class TestTheEndpoints(TopupCase):
 		with (
 			patch.object(api.cart, "open_cart_quotation", return_value="QTN-X"),
 			patch.object(api.cart, "quotation_has_rental", return_value=True),
+			patch.object(api.cart, "quotation_codes", return_value=[RENTAL]),
+			patch.object(api.cart, "quotation_rental_qty", return_value=3),
 			patch.object(frappe.db, "set_value", capture),
-			patch.object(frappe.db, "get_value", wraps=frappe.db.get_value),
 		):
 			answer = api.save_cart_topup("tsth-acme")
 
-		self.assertEqual(answer, {"subdomain": "tsth-acme", "cart": True})
+		self.assertTrue(answer["cart"])
+		self.assertEqual((answer["kind"], answer["line"]), ("renew", {"item_code": RENTAL, "qty": 3}))
 		self.assertEqual(written[cart.ACTION], "update-licence")
+		self.assertEqual(written[cart.KIND], "renew")
 		self.assertEqual((written[cart.SUBDOMAIN], written[cart.ORG_NAME]), ("tsth-acme", "Acme"))
 		self.assertEqual(written[cart.ADMIN_EMAIL], ADMIN)
 
@@ -212,7 +219,12 @@ class TestTheEndpoints(TopupCase):
 		frappe.set_user(ADMIN)
 
 		with patch.object(api.cart, "open_cart_quotation", return_value=None):
-			self.assertEqual(api.save_cart_topup("tsth-acme"), {"subdomain": "tsth-acme", "cart": False})
+			answer = api.save_cart_topup("tsth-acme")
+
+		self.assertFalse(answer["cart"])
+		self.assertEqual(
+			answer["line"], {"item_code": RENTAL, "qty": 3}
+		)  # the server says the line, the front adds it
 
 	def test_a_server_that_cannot_be_changed_is_refused_with_words_for_the_customer(self):
 		use_language(self, "uk")
@@ -240,6 +252,7 @@ class TestTheEndpoints(TopupCase):
 		with (
 			patch.object(api.cart, "open_cart_quotation", return_value="QTN-X"),
 			patch.object(api.cart, "quotation_has_rental", return_value=True),
+			patch.object(api.cart, "quotation_rental_qty", return_value=3),
 			patch.object(frappe.db, "set_value", capture),
 		):
 			api.save_cart_fields("tsth-fresh", "Acme")
@@ -306,30 +319,28 @@ class TestSendAgain(TopupCase):
 
 	def blocked_by_another(self):
 		self.deployed("tsth-acme")
-		first = self.topup(seats=5)
+		first = self.topup(seats=2)
+		second = self.topup(seats=6)  # both were made before either was paid
 		self.pay(first)
-		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", None)
-		second = self.topup(seats=6)
-		self.pay(first)  # (a repeated payment changes nothing)
-		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", first)
-		frappe.db.set_value("Sales Order", second, {cart.STATE: "failed", cart.NOTE: "topup_in_flight"})
+		self.pay(second, name="PAY-2")
+		frappe.db.set_value("Sales Order", second, {cart.STATE: "failed", cart.NOTE: "x"})
 		frappe.db.commit()
 		return first, second
 
-	def test_a_licence_that_lost_the_place_is_not_sent_while_another_is_on_its_way(self):
+	def test_a_licence_is_not_sent_again_while_an_earlier_payment_of_the_server_is_not_finished(self):
 		use_language(self, "en")
 		first, second = self.blocked_by_another()
 
 		self.assertFalse(handover.requeue(second))
+		self.assertEqual(handover.requeue_problem(second), "earlier")
 		self.assertEqual(self.hosting_state(second), "failed")
 		self.assertEqual(self.server()["topup_order"], first)  # the place was not taken from the first
 		frappe.set_user("Administrator")
 		with self.assertRaises(frappe.ValidationError) as caught:
 			desk.requeue(second)
-		self.assertIn("on its way", str(caught.exception))
-		self.assertEqual(self.server()["topup_order"], first)
+		self.assertIn("earlier payment", str(caught.exception))
 
-	def test_when_the_other_one_is_done_the_same_order_goes_out_and_holds_the_place(self):
+	def test_when_the_earlier_one_is_done_the_same_order_goes_out_and_holds_the_place(self):
 		first, second = self.blocked_by_another()
 		frappe.db.set_value("Sales Order", first, cart.STATE, "done")
 		servers.release_topup(first)
@@ -347,6 +358,7 @@ class TestSendAgain(TopupCase):
 		handover.set_instance(order, "removed")
 		frappe.db.set_value("Sales Order", new, {cart.STATE: "failed", cart.NOTE: "x"})
 		servers.release_topup(new)
+		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", None)
 		frappe.db.commit()
 
 		self.assertFalse(handover.requeue(new))
@@ -395,7 +407,7 @@ class TestThePayment(TopupCase):
 	def test_a_paid_new_licence_takes_no_name_and_claims_the_servers_one_place(self):
 		self.deployed("tsth-acme")
 		before = self.domain("tsth-acme")
-		order = self.topup(seats=5)
+		order = self.topup(seats=2)
 
 		self.pay(order)
 
@@ -406,19 +418,19 @@ class TestThePayment(TopupCase):
 		self.assertEqual(self.server()["topup_order"], order)
 		self.assertTrue(self.jobs("handover.handover"))
 
-	def test_two_new_licences_paid_at_once_the_second_is_for_the_owner_not_installed(self):
+	def test_two_payments_made_before_either_was_paid_are_both_taken_and_the_second_waits_for_the_first(self):
 		self.deployed("tsth-acme")
 		first = self.topup(seats=5)
-		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", None)
 		second = self.topup(seats=6)
 		self.pay(first)
 
-		self.pay(second)
+		self.pay(second, name="PAY-2")
 
 		self.assertEqual(self.hosting_state(first), "paid")
-		self.assertEqual(self.hosting_state(second), "failed")
-		self.assertEqual(frappe.db.get_value("Sales Order", second, cart.NOTE), "topup_in_flight")
+		self.assertEqual(self.hosting_state(second), "paid")  # not failed: it goes after the first
 		self.assertEqual(self.server()["topup_order"], first)
+		self.assertEqual(servers.earlier_unfinished(second), first)
+		self.assertIsNone(servers.earlier_unfinished(first))
 
 	def test_a_server_that_was_removed_after_the_order_is_for_the_owner(self):
 		order = self.deployed("tsth-acme")
@@ -433,7 +445,7 @@ class TestThePayment(TopupCase):
 
 	def test_the_licence_has_the_new_seats_the_firm_of_the_server_and_the_language(self):
 		self.deployed("tsth-acme", org_name="Firma One")
-		order = self.topup(seats=5)
+		order = self.topup(seats=2)
 		self.pay(order)
 
 		made = package.build(order)
@@ -445,19 +457,10 @@ class TestThePayment(TopupCase):
 		self.assertEqual(automatic.licence_problem(made.licence), None)
 		self.assertEqual(made.inputs()["action"], "update-licence")
 		self.assertIn("-f action=update-licence", made.workflow_command())
-		self.assertEqual(servers.seats_of(order), 5)
-
-	def test_the_term_is_the_one_of_the_setting_counted_from_the_payment_not_from_the_old_end(self):
-		self.configure(rental_months=3)
-		self.deployed("tsth-acme")
-		order = self.topup()
-		paid_at = state.utcnow() - timedelta(days=1)
-		self.pay(order, paid_at=paid_at)
-		from fossdoc_shop import licensing
-
-		end = licensing.expiry_of(package.build(order).licence)
-
-		self.assertLess(abs((end - paid_at).days - 90), 3)
+		self.assertEqual(servers.seats_of(order), 2)  # the line is the added seats
+		self.assertEqual(
+			frappe.db.get_value("Sales Order", order, cart.SEATS_AFTER), 5
+		)  # the server has five then
 
 	def test_the_payment_letter_and_the_order_page_say_the_licence_is_being_updated(self):
 		use_language(self, "uk")
@@ -491,12 +494,13 @@ class TestTheRunOfANewLicence(AutomaticCase):
 		self.assertEqual(self.hosting_state(order), "done")
 		return order
 
-	def topup(self, seats=5):
+	def topup(self, seats=2):
 		order = self.make_order(
 			"tsth-acme",
 			items=((RENTAL, seats),),
 			reserve=False,
 			hosting_action=cart.UPDATE_LICENCE,
+			hosting_kind="seats",
 		)
 		self.pay(order)
 		return order
@@ -508,7 +512,7 @@ class TestTheRunOfANewLicence(AutomaticCase):
 
 	def test_the_same_transport_sends_update_licence_without_an_address_and_waits_for_the_run(self):
 		self.deployed()
-		order = self.topup(seats=5)
+		order = self.topup(seats=2)
 
 		self.assertEqual(handover.handover(order), "started")
 
@@ -526,10 +530,38 @@ class TestTheRunOfANewLicence(AutomaticCase):
 		)  # nothing is written to the server before the run succeeded
 		self.assertEqual(self.sent, [])
 
+	def test_two_payments_of_one_server_never_run_at_the_host_at_once_the_second_goes_after_the_first_ends(
+		self,
+	):
+		self.deployed()
+
+		def made(seats):
+			return self.make_order(
+				"tsth-acme",
+				items=((RENTAL, seats),),
+				reserve=False,
+				hosting_action=cart.UPDATE_LICENCE,
+				hosting_kind="seats",
+			)
+
+		first, second = made(2), made(3)
+		self.pay(first)
+		self.pay(second, name="PAY-2")
+
+		self.assertEqual(handover.handover(first), "started")
+		self.assertEqual(handover.handover(second), "waiting")  # the first is at the host
+		self.assertEqual(len(self.client.named("dispatch")), 1)
+		self.client.script = {"get_run": [("completed", "success")], "delete_run": [None]}
+		self.enqueued.clear()
+		automatic.poll(self.later(1))
+		self.assertEqual([kw["order"] for kw in self.jobs("handover.handover")], [second])
+		self.assertEqual(handover.handover(second), "started")
+		self.assertEqual(len(self.client.named("dispatch")), 2)
+
 	def test_after_the_success_the_server_has_its_new_seats_and_end_and_the_customer_one_short_mail(self):
 		self.deployed()
 		old_end = self.server()["valid_until"]
-		order = self.topup(seats=5)
+		order = self.topup(seats=2)
 		handover.handover(order)
 		self.client.script = {"get_run": [("completed", "success")], "delete_run": [None]}
 
@@ -557,7 +589,7 @@ class TestTheRunOfANewLicence(AutomaticCase):
 		self,
 	):
 		self.deployed()
-		order = self.topup(seats=5)
+		order = self.topup(seats=2)
 		handover.handover(order)
 		self.client.script = {"get_run": [("completed", "failure")]}
 
@@ -580,7 +612,7 @@ class TestTheRunOfANewLicence(AutomaticCase):
 		from fossdoc_shop.hosting import topup_mail
 
 		self.deployed()
-		order = self.topup(seats=5)
+		order = self.topup(seats=2)
 		self.assertEqual(topup_mail.deliver(order), "skipped")  # not done
 		handover.handover(order)
 		self.client.script = {"get_run": [("completed", "success")]}
@@ -614,7 +646,11 @@ class TestTheRunOfANewLicence(AutomaticCase):
 		handover.handover(first)
 		handover.mark(first, "done")
 		order = self.make_order(
-			"tsth-man", items=((RENTAL, 8),), reserve=False, hosting_action=cart.UPDATE_LICENCE
+			"tsth-man",
+			items=((RENTAL, 8),),
+			reserve=False,
+			hosting_action=cart.UPDATE_LICENCE,
+			hosting_kind="seats",
 		)
 		self.pay(order)
 
@@ -625,7 +661,9 @@ class TestTheRunOfANewLicence(AutomaticCase):
 		self.assertEqual(frappe.db.get_value("Hosted Domain", "tsth-man", "seats"), 3)
 		self.assertTrue(handover.mark(order, "done"))
 
-		self.assertEqual(frappe.db.get_value("Hosted Domain", "tsth-man", "seats"), 8)
+		self.assertEqual(
+			frappe.db.get_value("Hosted Domain", "tsth-man", "seats"), 11
+		)  # three and eight added
 		self.assertEqual(len(self.jobs("topup_mail.deliver")), 1)
 
 
@@ -679,7 +717,10 @@ class TestThePage(TopupCase):
 		html = (root / "templates" / "pages" / "my_servers.html").read_text(encoding="utf-8")
 		texts = [
 			"Мої сервери",
-			"Продовжити / змінити кількість місць",
+			"Продовжити на місяць",
+			"Додати місця",
+			"Оплачено до",
+			"Історія оплат",
 			"Додати ще один сервер",
 			"У вас ще немає серверів.",
 			"Створюється",

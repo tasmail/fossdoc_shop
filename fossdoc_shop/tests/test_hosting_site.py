@@ -201,7 +201,11 @@ class TestApi(HostingCase):
 	def setUp(self):
 		super().setUp()
 		# the cart of the customer is made in tests/test_hosting_cart.py; here only the reservation is checked
-		for target, value in (("open_cart_quotation", "QTN-NONE"), ("quotation_has_rental", True)):
+		for target, value in (
+			("open_cart_quotation", "QTN-NONE"),
+			("quotation_has_rental", True),
+			("quotation_rental_qty", 3),
+		):
 			patcher = patch.object(api.cart, target, return_value=value)
 			patcher.start()
 			self.addCleanup(patcher.stop)

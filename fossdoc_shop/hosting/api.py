@@ -63,6 +63,7 @@ def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
 	if not quotation or not cart.quotation_has_rental(quotation):
 		frappe.throw(_("У кошику немає оренди сервера."), frappe.ValidationError)
 	cart.check_rental_only(cart.quotation_codes(quotation))
+	cart.check_min_seats(cart.quotation_rental_qty(quotation))
 	previous = frappe.db.get_value("Quotation", quotation, cart.SUBDOMAIN)
 	if previous and previous != subdomain:
 		# the cart's own old name ends first, so that changing the name never hits the limit of live reservations
@@ -95,6 +96,7 @@ def save_cart_fields(subdomain: str, org_name: str, lang: str | None = None):
 			cart.ORG_NAME: org_name,
 			cart.ADMIN_EMAIL: email,
 			cart.ACTION: cart.DEPLOY,  # a new server, whatever the cart held before
+			cart.KIND: "",
 		},
 		update_modified=False,
 	)
@@ -139,11 +141,14 @@ def my_servers():
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=60, seconds=60 * 60)
-def save_cart_topup(subdomain: str, lang: str | None = None):
-	"""The open cart becomes a new licence (seats, term) of a server of the customer: the cart keeps the name of the
-	server, its firm and the customer's e-mail. No name is reserved and no firm is asked for. The seats are the quantity
-	of the rental line of the cart: `cart` in the answer is False when there is no rental line yet (the customer goes on
-	to the calculator and comes back)."""
+def save_cart_topup(subdomain: str, kind: str = "renew", seats: int = 0, lang: str | None = None):
+	"""The open cart becomes one payment for a server of the customer: `kind` is `renew` (one more month, ALL the seats the
+	server has) or `seats` (`seats` added seats for one month). The server decides the line, the front end does not compute
+	a quantity: the answer says which rental line the cart must hold (`line`: the item and the quantity, `amount`: the sum).
+	When the cart already holds exactly that one rental line it is made the order of the server (`cart: true`: its fields are
+	the server's name and firm, the kind, the customer's e-mail; no name is reserved, no firm is asked for); otherwise
+	`cart: false` and the front end puts the line into the cart (a cart with another rental quantity gets this one) and calls
+	the method again. A cart with any other line is refused, one new payment of a server is on its way at a time."""
 	if lang in LANGUAGES:
 		frappe.local.lang = lang
 	if not store.settings()["enabled"]:
@@ -158,10 +163,35 @@ def save_cart_topup(subdomain: str, lang: str | None = None):
 	problem = servers.topup_problem(server)
 	if problem:
 		frappe.throw(servers.problem_text(problem), frappe.ValidationError)
+	if kind not in cart.KINDS:
+		frappe.throw(servers.problem_text("state"), frappe.ValidationError)
+	try:
+		added = int(seats or 0)
+	except (TypeError, ValueError):
+		added = 0
+	qty = int(server.seats or 0) if kind == "renew" else added
+	problem = servers.kind_problem(server, kind, qty)
+	if problem:
+		frappe.throw(servers.problem_text(problem), frappe.ValidationError)
+	rate, currency = servers.price()
+	answer = {
+		"subdomain": server.name,
+		"kind": kind,
+		"line": {"item_code": cart.RENTAL_ITEM, "qty": qty},
+		"price": rate,
+		"currency": currency,
+		"amount": round(rate * qty, 2) if rate else None,
+		"cart": False,
+	}
 	quotation = cart.open_cart_quotation(frappe.session.user)
 	if not quotation or not cart.quotation_has_rental(quotation):
-		return {"subdomain": server.name, "cart": False}
+		return answer
 	cart.check_rental_only(cart.quotation_codes(quotation))
+	if (
+		cart.quotation_rental_qty(quotation) != qty
+		or cart.quotation_codes(quotation).count(cart.RENTAL_ITEM) != 1
+	):
+		return answer  # the front end puts the line that the server says
 	previous = frappe.db.get_value("Quotation", quotation, cart.SUBDOMAIN)
 	if previous and previous != server.name:
 		store.release(
@@ -176,8 +206,9 @@ def save_cart_topup(subdomain: str, lang: str | None = None):
 			cart.ORG_NAME: server.org_name,
 			cart.ADMIN_EMAIL: email,
 			cart.ACTION: cart.UPDATE_LICENCE,
+			cart.KIND: kind,
 		},
 		update_modified=False,
 	)
 	frappe.db.commit()
-	return {"subdomain": server.name, "cart": True}
+	return {**answer, "cart": True}
