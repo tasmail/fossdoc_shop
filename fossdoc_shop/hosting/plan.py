@@ -216,7 +216,9 @@ def compute(doc, paid_at: datetime, write: bool = True) -> Plan | None:
 
 def keep(order: str, plan: Plan) -> None:
 	"""Write the plan to the order (control fields) and make it the TAIL of the chain of its server (under the lock that the
-	planning took: the Sales Order row of the order is held by the caller, and the Hosted Domain row after it). Not committed."""
+	planning took: the Sales Order row of the order is held by the caller, and the Hosted Domain row after it). The tail is only
+	moved FORWARD: a plan that the order already kept (a licence made again) never puts an older plan over a newer tail.
+	Not committed."""
 	subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
 	paid_at = frappe.db.get_value("Sales Order", order, cart.PAID_AT)
 	frappe.db.set_value(
@@ -225,27 +227,63 @@ def keep(order: str, plan: Plan) -> None:
 		{cart.SEATS_AFTER: plan.seats, cart.PAID_UNTIL: plan.paid_until, cart.ANCHOR_DAY: plan.anchor},
 		update_modified=False,
 	)
-	if subdomain:
-		frappe.db.set_value(
-			store.DOCTYPE,
-			subdomain,
-			{
-				"plan_order": order,
-				"plan_seats": plan.seats,
-				"plan_paid_until": plan.paid_until,
-				"plan_anchor_day": plan.anchor,
-				"plan_paid_at": paid_at,
-			},
-			update_modified=False,
-		)
+	if not subdomain:
+		return
+	tail = read_tail(subdomain)  # the lock first, then the decision
+	if (
+		tail.get("plan_order")
+		and tail.plan_order != order
+		and tail.plan_paid_at
+		and paid_at
+		and paid_at < tail.plan_paid_at
+	):
+		return
+	frappe.db.set_value(
+		store.DOCTYPE,
+		subdomain,
+		{
+			"plan_order": order,
+			"plan_seats": plan.seats,
+			"plan_paid_until": plan.paid_until,
+			"plan_anchor_day": plan.anchor,
+			"plan_paid_at": paid_at,
+		},
+		update_modified=False,
+	)
+
+
+def has_later(order: str) -> bool:
+	"""True when another order of the server that kept a plan and is not given up comes AFTER this one in the chain (a later
+	moment of payment): it was planned from this one, so this one cannot be given up before it. A plain read: the plans are
+	committed before anyone reads them as a base."""
+	row = frappe.db.get_value("Sales Order", order, [cart.SUBDOMAIN, cart.PAID_AT, "creation"], as_dict=True)
+	if not row or not row[cart.SUBDOMAIN]:
+		return False
+	for other in frappe.db.sql(
+		"SELECT hosting_paid_at, creation FROM `tabSales Order` WHERE hosting_subdomain = %s AND name != %s AND docstatus < 2"
+		" AND hosting_state IN %s AND hosting_paid_until IS NOT NULL AND IFNULL(hosting_seats_after, 0) > 0",
+		(row[cart.SUBDOMAIN], order, COUNTING),
+		as_dict=True,
+	):
+		if (other.hosting_paid_at or datetime.min, other.creation) > (
+			row[cart.PAID_AT] or datetime.min,
+			row.creation,
+		):
+			return True
+	return False
 
 
 def forget(order: str) -> None:
 	"""The order is given up (refused): when it is the tail of its chain, the tail goes back to the latest other order that kept a
-	plan, or is cleared (the applied row of the server is the base then). The candidate is read BEFORE the lock of the server,
-	which is then taken by the primary key (the lock order of this module). Not committed."""
+	plan, or is cleared (the applied row of the server is the base then). Only the tail is ever forgotten: an order in the middle
+	of a chain is not given up (the owner refuses from the end; the host's refusal holds the later ones). The lock of the server
+	row is taken first (by the primary key, after the Sales Order row that the caller holds) and the candidate is read after it; the
+	update is conditional on the order still being the tail. Not committed."""
 	subdomain = frappe.db.get_value("Sales Order", order, cart.SUBDOMAIN)
 	if not subdomain:
+		return
+	tail = read_tail(subdomain)
+	if tail.get("plan_order") != order:
 		return
 	rows = frappe.db.sql(
 		"SELECT name, hosting_seats_after, hosting_paid_until, hosting_anchor_day, hosting_paid_at FROM `tabSales Order`"

@@ -276,6 +276,47 @@ def backfill() -> int:
 	return count
 
 
+def seed_tail() -> int:
+	"""The chain of a server that has a planned and not finished order (made by the build of this change before the tail existed)
+	starts from that order: the tail is its plan, so the next renewal does not repeat its month. A server whose planned orders are
+	all finished keeps no tail (the applied row is the base). Returns how many tails were written."""
+	count = 0
+	for row in frappe.get_all(
+		store.DOCTYPE,
+		filters={
+			"status": ["in", [reservation.ORDERED, reservation.TOMBSTONE]],
+			"plan_order": ["is", "not set"],
+		},
+		fields=["name"],
+		limit_page_length=0,
+	):
+		latest = frappe.db.sql(
+			"SELECT name, hosting_state, hosting_seats_after, hosting_paid_until, hosting_anchor_day, hosting_paid_at"
+			" FROM `tabSales Order` WHERE hosting_subdomain = %s AND docstatus < 2 AND hosting_state IN %s"
+			" AND hosting_paid_at IS NOT NULL AND hosting_paid_until IS NOT NULL AND IFNULL(hosting_seats_after, 0) > 0"
+			" ORDER BY hosting_paid_at DESC, creation DESC LIMIT 1",
+			(row.name, (*UNFINISHED, "done")),
+			as_dict=True,
+		)
+		if not latest or latest[0].hosting_state not in UNFINISHED:
+			continue
+		order = latest[0]
+		frappe.db.set_value(
+			store.DOCTYPE,
+			row.name,
+			{
+				"plan_order": order.name,
+				"plan_seats": order.hosting_seats_after,
+				"plan_paid_until": order.hosting_paid_until,
+				"plan_anchor_day": order.hosting_anchor_day or plan.anchor_of(order.hosting_paid_until),
+				"plan_paid_at": order.hosting_paid_at,
+			},
+			update_modified=False,
+		)
+		count += 1
+	return count
+
+
 def record_done(order: str) -> None:
 	"""The licence of the order is installed: the server has its seats, its paid end and the end of its licence (after the
 	success, never before), and a new licence on its way is no longer on its way. Not committed here."""

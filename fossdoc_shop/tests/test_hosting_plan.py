@@ -703,8 +703,13 @@ class TestTwoOrdersPaidOneAfterTheOther(Chain):
 		self.assertEqual(self.hosting_state(second), "paid")
 		row = frappe._dict({cart.STATE: "paid", cart.NOTE: "waits_for_earlier", cart.PAID_AT: state.utcnow()})
 		self.assertEqual(desk.attention(row, state.utcnow(), 24), "waits_for_earlier")
-		# the owner marks the earlier one refused: the later one goes
-		self.assertTrue(handover.mark(first, "refused", "given up"))
+		# the owner cannot refuse the earlier one while the later one was planned on it; the owner sends it again
+		with self.assertRaises(frappe.ValidationError):
+			handover.mark(first, "refused", "given up")
+		frappe.db.set_value("Sales Order", first, cart.STATE, "failed")
+		self.assertTrue(handover.requeue(first))
+		self.assertEqual(handover.handover(first), "handed_over")
+		handover.mark(first, "done")
 		self.assertEqual(handover.handover(second), "handed_over")
 
 	def test_a_second_payment_is_not_started_while_a_paid_one_of_the_server_is_not_finished(self):
@@ -1110,11 +1115,11 @@ class TestTheLowerFindings(Chain):
 
 		self.assertEqual(self.server()["seats"], 3)  # not 2
 
-	def test_a_payment_that_is_refused_without_the_owner_hands_its_place_to_the_next_one_at_once(self):
+	def test_a_payment_that_is_refused_by_the_host_hands_its_place_to_the_next_one_at_once(self):
 		self.new_server(seats=3)
 		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
 		self.pay_issue(first, PAID + timedelta(days=3))
-		self.pay_issue(second, PAID + timedelta(days=4))
+		self.pay(second, name="PAY-2", paid_at=PAID + timedelta(days=4))  # paid, but no plan was made for it
 		handover.handover(first)
 		self.enqueued.clear()
 
@@ -1257,29 +1262,6 @@ class TestTheTailOfTheChain(Chain):
 			("tabHosted Domain", "const", "PRIMARY", "1"),
 		)
 
-	def test_nothing_that_plans_locks_a_sales_order_row_and_every_write_of_the_server_row_is_by_its_name(
-		self,
-	):
-		import re
-		from pathlib import Path
-
-		root = Path(frappe.get_app_path("fossdoc_shop"))
-		planning = (root / "hosting" / "plan.py").read_text(encoding="utf-8")
-		for line in planning.split("\n"):
-			if "tabSales Order" in line:
-				self.assertNotIn(
-					"FOR UPDATE", line
-				)  # a locking read of orders would lock a scan: none is made here
-		statements = []
-		for name in ("plan.py", "servers.py", "handover.py", "store.py"):
-			text = (root / "hosting" / name).read_text(encoding="utf-8")
-			statements += re.findall(r"UPDATE `tabHosted Domain`[^\"]*\"", text)
-			statements += re.findall(r"UPDATE `tabHosted Domain`.*?WHERE[^\"]*", text, flags=re.DOTALL)
-		self.assertTrue(statements)
-		for statement in statements:
-			if "WHERE" in statement:
-				self.assertRegex(statement.split("WHERE", 1)[1], r"^\s*name = ", statement)
-
 	def test_a_run_that_ends_in_parallel_with_a_payment_of_the_same_server_neither_deadlocks_nor_loses_an_update(
 		self,
 	):
@@ -1357,3 +1339,163 @@ class TestTheTailOfTheChain(Chain):
 		self.assertTrue(info["issued"])
 		self.assertEqual(info["lines"], ["Користувачів: 3"] if frappe.local.lang == "uk" else info["lines"])
 		self.assertEqual(frappe.db.get_value("Sales Order", order, [cart.PAID_AT, cart.PAID_UNTIL]), before)
+
+
+class TestTheMiddleOfAChain(Chain):
+	"""A payment in the middle of a chain is not given up (review): the owner refuses from the end, and the host's refusal holds."""
+
+	def three(self):
+		self.new_server(seats=3)
+		a, b, c = self.unpaid("renew", 3), self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(a, PAID + timedelta(days=3))
+		self.pay_issue(b, PAID + timedelta(days=4))
+		self.pay_issue(c, PAID + timedelta(days=5))
+		return a, b, c
+
+	def tail(self):
+		return frappe.db.get_value("Hosted Domain", "tsth-acme", "plan_order")
+
+	def test_the_owner_refuses_from_the_end_of_the_chain_and_the_tail_goes_back_one_step_each_time(self):
+		use_language(self, "uk")
+		a, b, c = self.three()
+		for order in (a, b, c):
+			frappe.db.set_value("Sales Order", order, cart.STATE, "failed")
+
+		for early in (a, b):  # C was planned after both, B after A: neither can be refused yet
+			with self.assertRaises(frappe.ValidationError) as caught:
+				handover.mark(early, "refused", "x")
+			self.assertIn("Спочатку відхиліть пізніші", str(caught.exception))
+			self.assertEqual(self.hosting_state(early), "failed")
+		self.assertEqual(self.tail(), c)
+
+		self.assertTrue(handover.mark(c, "refused", "x"))
+		self.assertEqual(self.tail(), b)
+		self.assertTrue(handover.mark(b, "refused", "x"))
+		self.assertEqual(self.tail(), a)
+		self.assertTrue(handover.mark(a, "refused", "x"))
+		self.assertEqual(
+			self.tail(), frappe.db.get_value("Hosted Domain", "tsth-acme", "first_order")
+		)  # the order that made it
+
+	def test_a_payment_planned_between_the_plan_and_the_refusal_of_an_earlier_one_is_covered(self):
+		a, b, c = self.three()  # C was planned after A's plan and before anyone refused A
+		frappe.db.set_value("Sales Order", a, cart.STATE, "handed_over")
+
+		with self.assertRaises(frappe.ValidationError):
+			handover.mark(a, "refused", "x")
+
+		self.assertTrue(plan.has_later(a))
+		self.assertTrue(plan.has_later(b))
+		self.assertFalse(plan.has_later(c))
+		self.assertEqual(self.hosting_state(a), "handed_over")
+
+	def test_a_refusal_of_the_host_in_the_middle_holds_the_later_ones_and_none_of_them_runs(self):
+		a, b, c = self.three()
+		self.assertEqual(handover.handover(a), "handed_over")
+
+		self.assertTrue(
+			handover.apply_result(a, "refused", 0, reason="host_refused")
+		)  # the host, not the owner
+
+		self.assertEqual(self.hosting_state(a), "failed")  # held, not given up
+		self.assertEqual(frappe.db.get_value("Sales Order", a, cart.NOTE), "host_refused")
+		self.assertEqual(self.tail(), c)  # the later plans stand
+		self.assertEqual(handover.handover(b), "waiting")
+		self.assertEqual(frappe.db.get_value("Sales Order", b, cart.NOTE), "waits_for_earlier")
+		self.assertEqual(handover.handover(c), "waiting")
+		self.assertEqual(
+			self.server()["paid_until"], datetime(2026, 2, 28, 10, 30, 15)
+		)  # nothing was applied
+		# the owner sends A again, then the others go in order
+		self.assertTrue(handover.requeue(a))
+		self.assertEqual(handover.handover(a), "handed_over")
+
+	def test_a_refusal_of_the_host_at_the_end_is_a_refusal_and_rolls_the_tail_back(self):
+		a, b, _c = self.three()
+		for order in (a, b):
+			frappe.db.set_value("Sales Order", order, cart.STATE, "handed_over")
+		frappe.db.set_value("Sales Order", _c, cart.STATE, "handed_over")
+
+		self.assertTrue(handover.apply_result(_c, "refused", 0, reason="host_refused"))
+
+		self.assertEqual(self.hosting_state(_c), "refused")
+		self.assertEqual(self.tail(), b)
+
+
+class TestTheTailAfterAnOlderBuild(Chain):
+	def test_a_server_with_a_planned_unfinished_order_gets_its_tail_from_the_patch_and_the_next_renewal_does_not_repeat_it(
+		self,
+	):
+		from fossdoc_shop.patches import monthly_payment_model as patch_
+
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)  # both made before the first is paid
+		self.pay_issue(first, PAID + timedelta(days=3))  # planned and not finished
+		frappe.db.set_value(  # the build before the tail: no tail was written
+			"Hosted Domain",
+			"tsth-acme",
+			{"plan_order": None, "plan_seats": 0, "plan_paid_until": None, "plan_paid_at": None},
+		)
+
+		patch_.execute()
+		patch_.execute()
+
+		row = frappe.db.get_value(
+			"Hosted Domain", "tsth-acme", ["plan_order", "plan_seats", "plan_paid_until"], as_dict=True
+		)
+		self.assertEqual((row["plan_order"], row["plan_seats"]), (first, 3))
+		self.assertEqual(row["plan_paid_until"], datetime(2026, 3, 31, 10, 30, 15))
+		self.pay_issue(second, PAID + timedelta(days=4))
+		self.assertEqual(
+			self.kept(second)[cart.PAID_UNTIL], datetime(2026, 4, 30, 10, 30, 15)
+		)  # not the month of the first again
+
+	def test_a_server_with_only_finished_orders_keeps_no_tail(self):
+		from fossdoc_shop.patches import monthly_payment_model as patch_
+
+		self.new_server(seats=3)  # done
+		renew = self.follow_up("renew", 3, PAID + timedelta(days=3))
+		self.finish(renew)
+		frappe.db.set_value(
+			"Hosted Domain", "tsth-acme", {"plan_order": None, "plan_seats": 0, "plan_paid_until": None}
+		)
+
+		patch_.execute()
+
+		self.assertFalse(frappe.db.get_value("Hosted Domain", "tsth-acme", "plan_order"))
+
+	def test_the_tail_only_moves_forward_when_a_plan_is_kept_again(self):
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(first, PAID + timedelta(days=3))
+		self.pay_issue(second, PAID + timedelta(days=4))
+
+		plan.keep(
+			first, plan.Plan(plan.RENEW, 3, datetime(2026, 3, 31, 10, 30, 15), anchor=31)
+		)  # an older plan again
+
+		self.assertEqual(frappe.db.get_value("Hosted Domain", "tsth-acme", "plan_order"), second)
+
+
+class TestTheStatementsAreParsedNotGrepped(HostedCase):
+	def test_every_statement_that_plans_is_checked_whatever_its_lines_and_every_file_that_plans_is_covered(
+		self,
+	):
+		import ast
+		from pathlib import Path
+
+		root = Path(frappe.get_app_path("fossdoc_shop")) / "hosting"
+		seen = 0
+		for path in sorted(root.glob("*.py")):
+			tree = ast.parse(path.read_text(encoding="utf-8"))
+			for node in ast.walk(tree):
+				if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+					continue
+				text = " ".join(node.value.split())  # one statement, however many lines the source gave it
+				if "UPDATE `tabHosted Domain`" in text and "WHERE" in text:
+					seen += 1
+					self.assertRegex(text.split("WHERE", 1)[1], r"^\s*name = ", f"{path.name}: {text[:80]}")
+				if path.name == "plan.py" and "`tabSales Order`" in text:
+					self.assertNotIn("FOR UPDATE", text, f"{path.name}: a locking read of orders")
+					self.assertNotIn("LOCK IN SHARE MODE", text)
+		self.assertGreaterEqual(seen, 4)  # the statements of plan.py and servers.py were found

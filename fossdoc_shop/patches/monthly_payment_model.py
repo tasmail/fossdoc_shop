@@ -5,7 +5,8 @@
    gets the new default of the DocType by itself.
 2. The servers that exist keep the dates of their licences: `valid_until` stays the end of the licence, and `paid_until` is that
    end less the buffer (the licence of an older server was made for the whole term, which is all that is known), for the server
-   and for each of its paid orders (they also get the seats they paid for). Idempotent."""
+   and for each of its paid orders (they also get the seats they paid for). A server with a planned order that is not finished gets
+   the tail of its chain from the latest one. Idempotent."""
 
 import frappe
 
@@ -23,3 +24,4 @@ def execute():
 		frappe.db.set_single_value("Hosting Settings", "rental_months", 1)
 		frappe.clear_cache(doctype="Hosting Settings")
 	servers.backfill()
+	servers.seed_tail()  # a planned and unfinished order of a server is the start of its chain

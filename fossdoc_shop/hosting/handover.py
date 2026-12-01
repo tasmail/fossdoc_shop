@@ -354,6 +354,10 @@ def apply_result(
 	and nothing moves a `done` order. `refused` blocks the name only when the owner marks it. Not committed here."""
 	if result not in RESULTS:
 		raise ValueError(result)
+	if result == REFUSED and not by_owner and plan.has_later(order):
+		# the host refused a payment that later payments of the server were planned on: it is HELD (like a failed one), the later
+		# ones wait for the owner (their note says so) and none of them runs with seats and dates that count this one
+		result, reason = FAILED, reason or "refused_mid_chain"
 	reason = (reason or "").strip()[:MAX_REASON] or None
 	values = {cart.NOTE: reason, **(fields or {})}  # `fields` (control fields) move together with the state
 	if result == DONE:
@@ -386,7 +390,11 @@ def apply_result(
 
 
 def mark(order: str, result: str, reason: str | None = None, attempt: int | None = None) -> bool:
-	"""The owner's mark on the hand-over page (System Manager only; checked by the page's methods)."""
+	"""The owner's mark on the hand-over page (System Manager only; checked by the page's methods). A payment of a server that a
+	LATER payment of the same server was planned after cannot be refused: the later one was built on it, so the owner refuses from
+	the end of the chain."""
+	if result == REFUSED and plan.has_later(order):
+		frappe.throw(_("Спочатку відхиліть пізніші замовлення цього сервера."), frappe.ValidationError)
 	if result == DONE:
 		return apply_result(order, DONE, by_owner=True, reason=reason)
 	if attempt is None:
@@ -505,6 +513,11 @@ def choose_name(order: str, subdomain: str) -> str:
 		if not row or row[cart.STATE] not in ("name_lost", "refused"):
 			frappe.throw(_("Для цього замовлення нову адресу обирати не потрібно."), frappe.ValidationError)
 		account = row.contact_email or ""
+		# The one place where a Hosted Domain row is locked BEFORE a Sales Order row: `claim_for_order` locks the row of the NEW
+		# name and then `state.move` (below) locks this order. It cannot invert with the rule "Sales Order, then Hosted Domain"
+		# of the plans and of the runs: this order is in `name_lost` or `refused`, so no payment is planned for it and no run of
+		# it ends (the paths that take the order first and the server of the order second), and the row of the new name is
+		# not the server row of any other order that is paid or running.
 		outcome = reservation.claim_for_order(
 			store.FrappeStore(),
 			account=account,
