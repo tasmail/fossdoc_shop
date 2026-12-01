@@ -415,6 +415,22 @@ def reset_topup_marker(doc, method=None):
 		clear_stale_fields(doc)
 
 
+def clear_marker(name: str) -> bool:
+	"""End the update-licence marker of the cart Quotation `name` (and the name it held) when it carries one: the same
+	clearing as the hook, kept with a database update (the lines are not touched). True when a marker was cleared."""
+	doc = frappe.get_doc("Quotation", name)
+	if doc.get(ACTION) != UPDATE_LICENCE:
+		return False
+	clear_stale_fields(doc)
+	frappe.db.set_value(
+		"Quotation",
+		name,
+		{field: doc.get(field) or "" for field in FIELDS if field != STATE},
+		update_modified=False,
+	)
+	return True
+
+
 def cart_parties(user: str) -> list[str]:
 	"""The customers of the user (the Contact with his e-mail), as Webshop's `get_party` finds them."""
 	return frappe.get_all(

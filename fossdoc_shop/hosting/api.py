@@ -212,3 +212,18 @@ def save_cart_topup(subdomain: str, kind: str = "renew", seats: int = 0, lang: s
 	)
 	frappe.db.commit()
 	return {**answer, "cart": True}
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=60, seconds=60 * 60)
+def clear_cart_marker():
+	"""The calculator calls it before it puts a NEW server into the cart: a cart that still holds the payment for a server of
+	the customer (`save_cart_topup`) loses that marker, so the new server is never taken for added seats. Only the open cart
+	of the session user; nothing in the request chooses the cart. Does nothing for a cart without the marker."""
+	if frappe.session.user == "Guest":
+		raise frappe.PermissionError
+	quotation = cart.open_cart_quotation(frappe.session.user)
+	cleared = bool(quotation) and cart.clear_marker(quotation)
+	if cleared:
+		frappe.db.commit()
+	return {"cleared": cleared}

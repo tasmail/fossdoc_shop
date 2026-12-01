@@ -459,6 +459,40 @@ class TestMarkerReset(CartCase):
 		row = frappe.db.get_value("Quotation", doc.name, [cart.SUBDOMAIN, cart.ACTION], as_dict=True)
 		self.assertEqual((row[cart.SUBDOMAIN], row[cart.ACTION]), (GOOD, cart.DEPLOY))
 
+	def test_the_explicit_call_clears_a_marker_that_an_equal_cart_would_keep_and_releases_the_name(self):
+		doc = self.marked()  # a new server of the same seats changes no line: the hook cannot see it
+		frappe.set_user(A)
+
+		self.assertEqual(api.clear_cart_marker(), {"cleared": True})
+
+		stored = frappe.db.get_value("Quotation", doc.name, list(self.MARKER), as_dict=True)
+		self.assertEqual([stored[f] or "" for f in self.MARKER], [""] * len(self.MARKER))
+		self.assertEqual(cart.quotation_rental_qty(doc.name), 2)  # the lines stay
+		self.assertLessEqual(frappe.db.get_value("Hosted Domain", GOOD, "expires_at"), now_datetime())
+
+	def test_the_explicit_call_does_nothing_without_a_marker_or_without_a_cart(self):
+		frappe.set_user(A)
+		self.assertEqual(api.clear_cart_marker(), {"cleared": False})  # no cart
+		frappe.set_user("Administrator")
+		doc = self.make_cart(A)
+		frappe.db.set_value("Quotation", doc.name, {cart.ACTION: cart.DEPLOY, cart.SUBDOMAIN: GOOD})
+		frappe.set_user(A)
+
+		self.assertEqual(api.clear_cart_marker(), {"cleared": False})
+
+		self.assertEqual(frappe.db.get_value("Quotation", doc.name, cart.ACTION), cart.DEPLOY)
+
+	def test_a_guest_and_another_account_cannot_touch_the_cart_of_somebody_else(self):
+		doc = self.marked()
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			api.clear_cart_marker()
+		frappe.set_user(B)
+
+		self.assertEqual(api.clear_cart_marker(), {"cleared": False})
+
+		self.assertEqual(frappe.db.get_value("Quotation", doc.name, cart.ACTION), cart.UPDATE_LICENCE)
+
 	def test_the_hook_is_registered_on_the_quotation(self):
 		from fossdoc_shop import hooks
 
