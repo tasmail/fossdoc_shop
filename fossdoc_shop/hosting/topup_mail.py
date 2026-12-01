@@ -8,7 +8,7 @@ edit it in the desk), in the language of the order.
 
 import frappe
 
-from fossdoc_shop.hosting import cart, store, validate
+from fossdoc_shop.hosting import cart, plan, store, validate
 
 NOTIFICATION = "Ліцензію сервера оновлено"
 JOB_TIMEOUT = 300
@@ -38,7 +38,7 @@ def licence_updated_info(doc) -> dict:
 	return {
 		"address": f"https://{validate.derived_domain(subdomain)}" if subdomain else "",
 		"seats": (row.seats if row else 0) or 0,
-		"paid_until": row.paid_until if row else None,
+		"paid_until": plan.local(row.paid_until) if row and row.paid_until else None,
 	}
 
 

@@ -149,8 +149,21 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
       the payment (the server was unpaid for long) the period is counted from the payment day instead (`Plan.fallback`).
     - `seats` ("Додати місця", `hosting_kind = seats`): the line is the ADDED seats for one full period (no proration); paid_until and
       the end of the licence do not change; the licence has the seats of the server plus the added ones. The next renewal charges all.
-    The plan is computed when the licence is made and kept on the order (`hosting_seats_after`, `hosting_paid_until`), and the server gets its
-    seats and dates only after the run succeeded. The history of a server is its orders (`hosting_subdomain`), shown on the page with the
+    The plan is computed when the licence is made and kept on the order (`hosting_seats_after`, `hosting_paid_until`,
+    `hosting_anchor_day`), and the server gets its seats and dates only after the run succeeded. **The orders of one server are a chain:**
+    the plan of an order starts from the plan that the latest earlier PAID order of the server kept (the row of the server only when there
+    is none), under a lock of the server row, so two orders that were made before either was paid add up (two renewals are two months,
+    seats added twice are 5+3 then +2 = 10) and none overwrites the other; a renewal that no longer pays for all the seats of the server by
+    then, or added seats that would get a licence that has ended, get no licence and are marked for the owner (`unknown`, a mail).
+    The host runs of one server are served in the paid order, never two at once: a later order waits in `paid` (no attempt spent) until the
+    earlier one is done, is woken when it ends, and when the earlier one waits for the owner (failed, unknown) the later one says so in its
+    note (`waits_for_earlier`, flagged on the Desk page); a second payment is not even started while a paid one of the server is not
+    finished. **Added seats are not sold** while the licence of the server has ended or ends within two days ("Спочатку продовжіть оплату");
+    a renewal always is. A server has at most 1000 seats. **The day does not drift:** the first paid day is the anchor (`hosting_anchor_day`,
+    `Hosted Domain.anchor_day`) and every end is that day of its month or the last day of a shorter month (31 Jan, 28 Feb, 31 Mar,
+    30 Apr...); the buffer is added the same way. **Days are the days of the site time zone:** the dates are stored in UTC, and the anchor
+    and everything the customer reads (`paid_until` of the list and of the history, the date of an order, the texts) are the wall clock of
+    the site, so a payment at 00:30 of the site on the 1st is the 1st. The history of a server is its orders (`hosting_subdomain`), shown on the page with the
     kind, the date, the seats, the sum and the paid end after each. One new payment of a server is on its way at a time (`Hosted Domain.topup_order`).
     The licence goes through the same transport with the action `update-licence` and no e-mail; the host sends the buyer nothing, so after the run
     succeeded the shop sends one short mail "Ліцензію оновлено". A licence that was sent is never sent again. The description sent to the
@@ -159,10 +172,11 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
     end is that date less the buffer (patch `monthly_payment_model`).
   - The front-end contract of the price and cart pages (the front end is not in this app):
     - `fossdoc_shop.hosting.api.my_servers` (GET, logged-in) answers `{"enabled": bool, "servers": [{"subdomain", "address", "seats",
-      "paid_until", "state", "can_change", "price", "currency", "renew_amount", "orders": [{"order", "kind", "date", "seats", "amount",
+      "paid_until", "state", "can_change", "can_add_seats", "price", "currency", "renew_amount", "orders": [{"order", "kind", "date", "seats", "amount",
       "currency", "paid_until"}]}]}`; `state` is one of `active`, `suspended`, `removed`, `creating`, `updating`; `kind` is `new`, `renew` or
       `seats`; `seats` of an order is the seats of the server after it. `can_change` is False while the server is being made, removed or has a
-      payment on its way. The end of the licence is never in the answer.
+      payment on its way; `can_add_seats` is False too while the licence of the server has ended or ends within two days (renew first).
+      The dates are in the time zone of the site. The end of the licence is never in the answer.
     - New server: the name and firm step as before, `save_cart_fields` (it also sets `hosting_action = deploy` and an empty kind on the
       cart); the cart must have at least two seats (the answer says so in plain words).
     - Existing server: `save_cart_topup(subdomain, kind, seats, lang)` with `kind` `renew` or `seats` (`seats` = the number of ADDED

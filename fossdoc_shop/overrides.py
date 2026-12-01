@@ -104,6 +104,12 @@ def make_payment_request(**args):
 	order = frappe.get_doc(args["dt"], args["dn"])
 	if not has_website_permission(order, "read", frappe.session.user):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	if args["dt"] == "Sales Order" and not order.get("hosting_state"):
+		# a payment of a server is not started while another payment of the same server is paid and not finished
+		from fossdoc_shop.hosting import servers
+
+		if servers.in_flight_other(order.name):
+			frappe.throw(servers.problem_text("in_flight"), frappe.ValidationError)
 	user = frappe.session.user
 	# the card is charged for this customer: without it ERPNext takes the owner of the order, who is the
 	# administrator for a cart, and a gateway refuses "Administrator" as the e-mail of the payer

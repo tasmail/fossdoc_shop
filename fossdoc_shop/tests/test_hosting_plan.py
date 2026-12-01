@@ -3,11 +3,12 @@ and a licence end (the paid end plus a buffer of months: never shown). New serve
 
 import json
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 import frappe
 
 from fossdoc_shop import licensing, overrides, payment
-from fossdoc_shop.hosting import api, cart, handover, plan, servers, status, store
+from fossdoc_shop.hosting import api, cart, desk, handover, plan, servers, state, status, store
 from fossdoc_shop.tests.hosting_case import ADMIN, OTHER, RENTAL, HostedCase
 from fossdoc_shop.tests.seed import use_language
 
@@ -21,6 +22,14 @@ def licence_of(order):
 
 
 class PlanCase(HostedCase):
+	def setUp(self):
+		super().setUp()
+		# the dates of these tests are in the past of the real clock: the check that added seats are not sold when the licence
+		# is about to end is tested apart, with its own clock
+		patcher = patch.object(servers, "licence_ends_soon", lambda row: False)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
 	def server(self, name="tsth-acme"):
 		return frappe.db.get_value(
 			"Hosted Domain",
@@ -30,7 +39,9 @@ class PlanCase(HostedCase):
 		)
 
 	def kept(self, order):
-		return frappe.db.get_value("Sales Order", order, [cart.SEATS_AFTER, cart.PAID_UNTIL], as_dict=True)
+		return frappe.db.get_value(
+			"Sales Order", order, [cart.SEATS_AFTER, cart.PAID_UNTIL, cart.ANCHOR_DAY], as_dict=True
+		)
 
 	def new_server(self, name="tsth-acme", seats=3, paid_at=PAID, done=True):
 		order = self.make_order(name, items=((RENTAL, seats),))
@@ -80,10 +91,12 @@ class TestAMonthAndTheBuffer(PlanCase):
 		kept = self.kept(order)
 		self.assertEqual(kept[cart.PAID_UNTIL], datetime(2026, 2, 28, 10, 30, 15))
 		self.assertEqual(kept[cart.SEATS_AFTER], 3)
-		self.assertEqual(licensing.expiry_of(licence_of(order)), datetime(2026, 3, 28, 10, 30, 15))
+		self.assertEqual(
+			licensing.expiry_of(licence_of(order)), datetime(2026, 3, 31, 10, 30, 15)
+		)  # the 31st again
 
 	def test_the_buffer_is_a_setting_of_whole_months_and_zero_is_none(self):
-		for buffer, end in ((0, datetime(2026, 2, 28, 10, 30, 15)), (3, datetime(2026, 5, 28, 10, 30, 15))):
+		for buffer, end in ((0, datetime(2026, 2, 28, 10, 30, 15)), (3, datetime(2026, 5, 31, 10, 30, 15))):
 			frappe.db.set_single_value("Hosting Settings", "licence_buffer_months", buffer)
 			frappe.clear_cache(doctype="Hosting Settings")
 			order = self.make_order(f"tsth-b{buffer}")
@@ -147,18 +160,18 @@ class TestRenewal(PlanCase):
 
 		kept = self.kept(early)
 		self.assertEqual(
-			(kept[cart.SEATS_AFTER], kept[cart.PAID_UNTIL]), (3, datetime(2026, 3, 28, 10, 30, 15))
+			(kept[cart.SEATS_AFTER], kept[cart.PAID_UNTIL]), (3, datetime(2026, 3, 31, 10, 30, 15))
 		)
-		self.assertEqual(licensing.expiry_of(licence_of(early)), datetime(2026, 4, 28, 10, 30, 15))
+		self.assertEqual(licensing.expiry_of(licence_of(early)), datetime(2026, 4, 30, 10, 30, 15))
 		self.assertIn(b"<MaxUserAccounts>3</MaxUserAccounts>", licence_of(early))
 		self.finish(early)
-		self.assertEqual(self.server()["paid_until"], datetime(2026, 3, 28, 10, 30, 15))
+		self.assertEqual(self.server()["paid_until"], datetime(2026, 3, 31, 10, 30, 15))
 
 		late = self.follow_up(
 			"renew", 3, paid_at=datetime(2026, 4, 10, 9, 0, 0)
 		)  # after the paid end, inside the licence
-		self.assertEqual(self.kept(late)[cart.PAID_UNTIL], datetime(2026, 4, 28, 10, 30, 15))  # not 10 May
-		self.assertEqual(licensing.expiry_of(licence_of(late)), datetime(2026, 5, 28, 10, 30, 15))
+		self.assertEqual(self.kept(late)[cart.PAID_UNTIL], datetime(2026, 4, 30, 10, 30, 15))  # not 10 May
+		self.assertEqual(licensing.expiry_of(licence_of(late)), datetime(2026, 5, 31, 10, 30, 15))
 
 	def test_a_server_that_was_unpaid_for_long_counts_the_month_from_the_payment(self):
 		self.new_server(seats=3)  # licence until 28 Mar 2026
@@ -197,11 +210,19 @@ class TestRenewal(PlanCase):
 				)
 
 	def test_a_server_made_before_has_its_paid_end_from_the_licence_less_the_buffer(self):
-		self.new_server(seats=3, done=False)
+		first = self.new_server(seats=3, done=False)
+		frappe.db.set_value(
+			"Sales Order", first, {cart.PAID_UNTIL: None, cart.SEATS_AFTER: 0}
+		)  # no plan kept: an old order
 		frappe.db.set_value(
 			"Hosted Domain",
 			"tsth-acme",
-			{"seats": 3, "paid_until": None, "valid_until": datetime(2026, 3, 28, 10, 30, 15)},
+			{
+				"seats": 3,
+				"paid_until": None,
+				"anchor_day": 0,
+				"valid_until": datetime(2026, 3, 28, 10, 30, 15),
+			},
 		)
 		doc = frappe._dict(
 			{
@@ -228,7 +249,7 @@ class TestAddedSeats(PlanCase):
 		)
 		self.assertIn(b"<MaxUserAccounts>5</MaxUserAccounts>", licence_of(order))
 		self.assertEqual(
-			licensing.expiry_of(licence_of(order)), datetime(2026, 3, 28, 10, 30, 15)
+			licensing.expiry_of(licence_of(order)), datetime(2026, 3, 31, 10, 30, 15)
 		)  # the same end
 		self.finish(order)
 		row = self.server()
@@ -285,12 +306,12 @@ class TestTheHistory(PlanCase):
 			[o["paid_until"] for o in row["orders"]],
 			[
 				datetime(2026, 2, 28, 10, 30, 15),
-				datetime(2026, 3, 28, 10, 30, 15),
-				datetime(2026, 3, 28, 10, 30, 15),
+				datetime(2026, 3, 31, 10, 30, 15),
+				datetime(2026, 3, 31, 10, 30, 15),
 			],
 		)
 		self.assertTrue(all(o["amount"] is not None and o["date"] for o in row["orders"]))
-		self.assertEqual((row["seats"], row["paid_until"]), (5, datetime(2026, 3, 28, 10, 30, 15)))
+		self.assertEqual((row["seats"], row["paid_until"]), (5, datetime(2026, 3, 31, 10, 30, 15)))
 
 	def test_the_history_holds_only_the_orders_of_that_server(self):
 		self.new_server("tsth-one", seats=3)
@@ -532,3 +553,400 @@ class TestTheMigration(PlanCase):
 		)
 		self.assertEqual(self.kept(order)[cart.PAID_UNTIL], datetime(2026, 2, 28, 10, 30, 15))
 		self.assertEqual(self.kept(order)[cart.SEATS_AFTER], 3)
+
+
+class Chain(PlanCase):
+	"""The orders of one server are a chain (review): each plan starts from the latest earlier paid order."""
+
+	def unpaid(self, kind, qty, name="tsth-acme"):
+		return self.make_order(
+			name,
+			items=((RENTAL, qty),),
+			reserve=False,
+			hosting_action=cart.UPDATE_LICENCE,
+			hosting_kind=kind,
+		)
+
+	def pay_issue(self, order, paid_at):
+		self.pay(order, name=f"PAY-{order}", paid_at=paid_at)
+		return licensing.issue_for_order(order, paid_at=paid_at)
+
+	def licence_text(self, order):
+		return licence_of(order).decode("utf-8")
+
+
+class TestTwoOrdersPaidOneAfterTheOther(Chain):
+	def test_two_renewals_that_were_both_made_before_either_was_paid_add_up_to_two_months(self):
+		self.new_server(seats=3)  # paid until 28 Feb, anchor the 31st
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)  # two tabs
+
+		self.pay_issue(first, PAID + timedelta(days=3))
+		self.pay_issue(second, PAID + timedelta(days=4))
+
+		a, b = self.kept(first), self.kept(second)
+		self.assertEqual(a[cart.PAID_UNTIL], datetime(2026, 3, 31, 10, 30, 15))
+		self.assertEqual(
+			b[cart.PAID_UNTIL], datetime(2026, 4, 30, 10, 30, 15)
+		)  # two months from 28 Feb, not one
+		self.assertEqual((a[cart.SEATS_AFTER], b[cart.SEATS_AFTER]), (3, 3))
+		ends = [licensing.expiry_of(licence_of(o)) for o in (first, second)]
+		self.assertEqual(ends, [datetime(2026, 4, 30, 10, 30, 15), datetime(2026, 5, 31, 10, 30, 15)])
+		self.assertNotEqual(licence_of(first), licence_of(second))  # two licences, in the paid order
+		self.assertNotEqual(licensing.issued_file(first), licensing.issued_file(second))
+
+	def test_the_second_waits_for_the_first_and_goes_when_the_first_is_done_never_two_at_once(self):
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(first, PAID + timedelta(days=3))
+		self.pay_issue(second, PAID + timedelta(days=4))
+
+		self.assertEqual(handover.handover(second), "waiting")  # before the first is done: nothing goes
+		self.assertEqual(self.hosting_state(second), "paid")
+		self.assertEqual(frappe.db.get_value("Sales Order", second, cart.ATTEMPT), 0)  # no attempt was spent
+		self.assertEqual(handover.handover(first), "handed_over")
+		self.assertEqual(handover.handover(second), "waiting")  # the first is at the host
+		self.enqueued.clear()
+		self.assertTrue(handover.mark(first, "done"))
+
+		self.assertEqual([kw["order"] for kw in self.jobs("handover.handover")], [second])  # woken at once
+		self.assertEqual(handover.handover(second), "handed_over")
+		self.assertTrue(handover.mark(second, "done"))
+		row = self.server()
+		self.assertEqual((row["seats"], row["paid_until"]), (3, datetime(2026, 4, 30, 10, 30, 15)))
+		self.assertIsNone(row["topup_order"])
+
+	def test_a_renewal_and_added_seats_chain_in_either_order_of_the_payment(self):
+		self.new_server(seats=3)
+		renew, seats = self.unpaid("renew", 3), self.unpaid("seats", 2)
+		self.pay_issue(renew, PAID + timedelta(days=3))
+		self.pay_issue(seats, PAID + timedelta(days=4))
+
+		kept = self.kept(seats)
+		self.assertEqual(
+			(kept[cart.SEATS_AFTER], kept[cart.PAID_UNTIL]), (5, datetime(2026, 3, 31, 10, 30, 15))
+		)
+		self.assertIn("<MaxUserAccounts>5</MaxUserAccounts>", self.licence_text(seats))
+		self.assertEqual(licensing.expiry_of(licence_of(seats)), licensing.expiry_of(licence_of(renew)))
+
+	def test_added_seats_paid_first_and_a_renewal_of_the_old_seats_after_is_for_the_owner_not_a_short_licence(
+		self,
+	):
+		self.new_server(seats=3)
+		seats, renew = self.unpaid("seats", 2), self.unpaid("renew", 3)
+		self.pay_issue(seats, PAID + timedelta(days=3))
+
+		self.assertIsNone(
+			self.pay_issue(renew, PAID + timedelta(days=4))
+		)  # the line pays for 3 of the 5 seats
+
+		self.assertEqual(handover.handover(seats), "handed_over")
+		handover.mark(seats, "done")
+		self.assertEqual(handover.handover(renew), "unknown")
+		self.assertEqual(frappe.db.get_value("Sales Order", renew, cart.NOTE), "licence")
+		self.assertEqual(self.hosting_state(renew), "unknown")
+
+	def test_added_seats_twice_add_up_five_and_three_then_two_makes_ten(self):
+		self.new_server(seats=5)
+		first, second = self.unpaid("seats", 3), self.unpaid("seats", 2)
+		self.pay_issue(first, PAID + timedelta(days=3))
+		self.pay_issue(second, PAID + timedelta(days=4))
+
+		self.assertEqual(self.kept(first)[cart.SEATS_AFTER], 8)
+		self.assertEqual(self.kept(second)[cart.SEATS_AFTER], 10)  # not 5 + 2
+		self.assertIn("<MaxUserAccounts>8</MaxUserAccounts>", self.licence_text(first))
+		self.assertIn("<MaxUserAccounts>10</MaxUserAccounts>", self.licence_text(second))
+		self.assertEqual(self.kept(first)[cart.PAID_UNTIL], self.kept(second)[cart.PAID_UNTIL])
+		for order in (first, second):
+			handover.handover(order)
+			handover.mark(order, "done")
+		self.assertEqual(self.server()["seats"], 10)
+
+	def test_a_payment_delivered_twice_is_one_licence_and_does_not_change_the_chain(self):
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		file = self.pay_issue(first, PAID + timedelta(days=3))
+		plan_then = self.kept(first)
+
+		again = self.pay_issue(first, PAID + timedelta(days=9))  # the webhook again, later
+
+		self.assertEqual(again, file)
+		self.assertEqual(self.kept(first), plan_then)
+		self.assertEqual(self.hosting_state(first), "paid")
+		self.pay_issue(second, PAID + timedelta(days=10))
+		self.assertEqual(self.kept(second)[cart.PAID_UNTIL], datetime(2026, 4, 30, 10, 30, 15))
+
+	def test_an_earlier_payment_that_waits_for_the_owner_holds_the_later_ones_and_says_so(self):
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(first, PAID + timedelta(days=3))
+		self.pay_issue(second, PAID + timedelta(days=4))
+		frappe.db.set_value("Sales Order", first, cart.STATE, "failed")
+		frappe.db.commit()
+
+		self.assertEqual(handover.handover(second), "waiting")
+
+		self.assertEqual(frappe.db.get_value("Sales Order", second, cart.NOTE), "waits_for_earlier")
+		self.assertEqual(self.hosting_state(second), "paid")
+		row = frappe._dict({cart.STATE: "paid", cart.NOTE: "waits_for_earlier", cart.PAID_AT: state.utcnow()})
+		self.assertEqual(desk.attention(row, state.utcnow(), 24), "waits_for_earlier")
+		# the owner marks the earlier one refused: the later one goes
+		self.assertTrue(handover.mark(first, "refused", "given up"))
+		self.assertEqual(handover.handover(second), "handed_over")
+
+	def test_a_second_payment_is_not_started_while_a_paid_one_of_the_server_is_not_finished(self):
+		from unittest.mock import patch
+
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(first, PAID + timedelta(days=3))
+		frappe.set_user(ADMIN)
+		use_language(self, "uk")
+
+		with (
+			patch("erpnext.controllers.website_list_for_contact.has_website_permission", return_value=True),
+			self.assertRaises(frappe.ValidationError) as caught,
+		):
+			overrides.make_payment_request(
+				dn=second, dt="Sales Order", submit_doc=1, order_type="Shopping Cart"
+			)
+
+		self.assertIn("оплачено зміну", str(caught.exception))
+		self.assertTrue(servers.in_flight_other(second))
+		self.assertFalse(servers.in_flight_other(first))
+
+
+class TestAddedSeatsNeedAServerThatIsPaid(HostedCase):
+	def deployed(self, valid_until):
+		order = self.make_order("tsth-acme", items=((RENTAL, 3),))
+		self.pay(order)
+		handover.handover(order)
+		handover.mark(order, "done")
+		frappe.db.set_value("Hosted Domain", "tsth-acme", "valid_until", valid_until)
+		frappe.db.commit()
+		return order
+
+	def row(self):
+		return servers.owned("tsth-acme", ADMIN)
+
+	def test_added_seats_are_not_sold_when_the_licence_has_ended_or_ends_within_two_days_and_a_renewal_always_is(
+		self,
+	):
+		self.deployed(state.utcnow() + timedelta(days=1))
+		self.assertTrue(servers.licence_ends_soon(self.row()))
+		self.assertEqual(servers.kind_problem(self.row(), "seats", 1), "renew_first")
+		self.assertIsNone(servers.kind_problem(self.row(), "renew", 3))
+		frappe.db.set_value("Hosted Domain", "tsth-acme", "valid_until", state.utcnow() - timedelta(days=30))
+		self.assertEqual(servers.kind_problem(self.row(), "seats", 1), "renew_first")
+		self.assertIsNone(servers.kind_problem(self.row(), "renew", 3))
+		frappe.db.set_value("Hosted Domain", "tsth-acme", "valid_until", state.utcnow() + timedelta(days=3))
+		self.assertIsNone(servers.kind_problem(self.row(), "seats", 1))
+
+	def test_the_cart_the_order_the_list_and_the_page_say_renew_first_in_plain_words(self):
+		from unittest.mock import patch
+
+		use_language(self, "uk")
+		self.configure(enabled=1)
+		self.deployed(state.utcnow() - timedelta(days=5))
+		frappe.set_user(ADMIN)
+
+		with (
+			patch.object(api.cart, "open_cart_quotation", return_value=None),
+			self.assertRaises(frappe.ValidationError) as caught,
+		):
+			api.save_cart_topup("tsth-acme", kind="seats", seats=1)
+		self.assertIn("Спочатку продовжіть оплату", str(caught.exception))
+		self.assertTrue(
+			api.save_cart_topup("tsth-acme", kind="renew")["line"]["qty"] == 3
+		)  # a renewal is allowed
+		(row,) = api.my_servers()["servers"]
+		self.assertEqual((row["can_change"], row["can_add_seats"]), (True, False))
+		frappe.set_user("Administrator")
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.make_order(
+				"tsth-acme",
+				items=((RENTAL, 1),),
+				reserve=False,
+				hosting_action=cart.UPDATE_LICENCE,
+				hosting_kind="seats",
+			)
+		self.assertIn("Спочатку продовжіть оплату", str(caught.exception))
+		from pathlib import Path
+
+		html = (
+			Path(frappe.get_app_path("fossdoc_shop")) / "templates" / "pages" / "my_servers.html"
+		).read_text(encoding="utf-8")
+		self.assertIn("{% if not row.can_add_seats %} disabled{% endif %}", html)
+		self.assertIn("Спочатку продовжіть оплату", html)
+
+	def test_a_payment_that_meets_a_licence_that_has_ended_is_for_the_owner_not_a_doomed_update(self):
+		self.configure(failure_mail="owner-note@example.org")
+		order = self.make_order("tsth-acme", items=((RENTAL, 3),))
+		self.pay(order, paid_at=PAID)
+		licensing.issue_for_order(order, paid_at=PAID)
+		handover.handover(order)
+		handover.mark(order, "done")  # paid until 28 Feb, the licence ends 31 Mar 2026
+		with patch.object(
+			servers, "licence_ends_soon", lambda row: False
+		):  # the order was made while it was paid
+			late = self.make_order(
+				"tsth-acme",
+				items=((RENTAL, 2),),
+				reserve=False,
+				hosting_action=cart.UPDATE_LICENCE,
+				hosting_kind="seats",
+			)
+		sent = []
+		self.pay(late, name="PAY-LATE", paid_at=datetime(2026, 6, 1, 9, 0, 0))  # after the end of the licence
+
+		self.assertIsNone(licensing.issue_for_order(late, paid_at=datetime(2026, 6, 1, 9, 0, 0)))
+		with patch.object(frappe, "sendmail", lambda **kw: sent.append(kw)):
+			self.assertEqual(handover.handover(late), "unknown")
+
+		self.assertEqual(frappe.db.get_value("Sales Order", late, cart.NOTE), "licence")
+		self.assertEqual(len(sent), 1)
+		self.assertEqual(self.client_less_dispatches(), 0)
+
+	def client_less_dispatches(self):
+		return int(
+			frappe.db.get_value(
+				"Sales Order",
+				frappe.db.get_value("Sales Order", {"hosting_kind": "seats"}, "name"),
+				cart.DISPATCHES,
+			)
+			or 0
+		)
+
+
+class TestTheDayDoesNotDrift(PlanCase):
+	def test_the_month_is_the_anchor_day_or_the_last_day_of_a_shorter_month(self):
+		months = [
+			(datetime(2026, 1, 31), 1, 31, datetime(2026, 2, 28)),
+			(datetime(2026, 2, 28), 1, 31, datetime(2026, 3, 31)),
+			(datetime(2026, 3, 31), 1, 31, datetime(2026, 4, 30)),
+			(datetime(2026, 4, 30), 1, 31, datetime(2026, 5, 31)),
+			(datetime(2026, 8, 31), 1, 31, datetime(2026, 9, 30)),
+			(datetime(2027, 12, 31), 2, 31, datetime(2028, 2, 29)),  # a leap year
+			(datetime(2028, 2, 29), 12, 29, datetime(2029, 2, 28)),
+			(datetime(2028, 1, 30), 1, 30, datetime(2028, 2, 29)),
+			(datetime(2026, 3, 15), -1, 15, datetime(2026, 2, 15)),
+		]
+		for base, step, anchor, expected in months:
+			with self.subTest(base=base, step=step):
+				self.assertEqual(plan.add_months(base, step, anchor), expected)
+
+	def test_five_renewals_from_the_31st_end_on_the_last_day_each_time_and_on_the_31st_when_there_is_one(
+		self,
+	):
+		self.new_server(seats=3)  # 31 January
+		expected = [
+			datetime(2026, 3, 31, 10, 30, 15),
+			datetime(2026, 4, 30, 10, 30, 15),
+			datetime(2026, 5, 31, 10, 30, 15),
+			datetime(2026, 6, 30, 10, 30, 15),
+			datetime(2026, 7, 31, 10, 30, 15),
+		]
+		paid_at = PAID + timedelta(days=2)
+		for end in expected:
+			order = self.follow_up("renew", 3, paid_at=paid_at)
+			self.assertEqual(self.kept(order)[cart.PAID_UNTIL], end)
+			self.assertEqual(self.kept(order)[cart.ANCHOR_DAY], 31)
+			self.finish(order)
+			paid_at += timedelta(days=20)
+		self.assertEqual(self.server()["paid_until"], expected[-1])
+		self.assertEqual(frappe.db.get_value("Hosted Domain", "tsth-acme", "anchor_day"), 31)
+
+	def test_a_leap_year_and_a_thirty_day_month(self):
+		first = self.new_server("tsth-leap", seats=3, paid_at=datetime(2028, 1, 29, 8, 0, 0))
+		self.assertEqual(self.kept(first)[cart.PAID_UNTIL], datetime(2028, 2, 29, 8, 0, 0))
+		renew = self.follow_up("renew", 3, datetime(2028, 2, 10, 8, 0, 0), name="tsth-leap")
+		self.assertEqual(self.kept(renew)[cart.PAID_UNTIL], datetime(2028, 3, 29, 8, 0, 0))
+		plain = self.new_server("tsth-thirty", seats=3, paid_at=datetime(2027, 1, 30, 8, 0, 0))
+		self.assertEqual(self.kept(plain)[cart.PAID_UNTIL], datetime(2027, 2, 28, 8, 0, 0))
+		again = self.follow_up("renew", 3, datetime(2027, 2, 20, 8, 0, 0), name="tsth-thirty")
+		self.assertEqual(self.kept(again)[cart.PAID_UNTIL], datetime(2027, 3, 30, 8, 0, 0))
+
+	def test_the_buffer_keeps_the_anchor_too(self):
+		order = self.new_server(seats=3, done=False)
+		frappe.db.set_single_value("Hosting Settings", "licence_buffer_months", 2)
+		self.addCleanup(frappe.db.set_single_value, "Hosting Settings", "licence_buffer_months", 1)
+		frappe.clear_cache(doctype="Hosting Settings")
+		doc = frappe.get_doc("Sales Order", order)
+
+		kept = plan.compute(
+			doc, PAID
+		)  # the plan the order keeps: its end and the licence end from the anchor
+
+		self.assertEqual(
+			(kept.paid_until, kept.expires),
+			(datetime(2026, 2, 28, 10, 30, 15), datetime(2026, 4, 30, 10, 30, 15)),
+		)
+
+
+class TestTheDaysOfTheSite(PlanCase):
+	def test_the_day_near_midnight_is_the_day_of_the_site_for_the_anchor_and_for_what_the_customer_reads(
+		self,
+	):
+		self.site_zone = "Europe/Kyiv"  # UTC+2 in winter
+		use_language(self, "uk")
+		# 22:30 UTC on 31 January is 00:30 on 1 February in Kyiv: the customer paid on the 1st
+		order = self.new_server(seats=3, paid_at=datetime(2026, 1, 31, 22, 30, 0), done=False)
+
+		kept = self.kept(order)
+		self.assertEqual(kept[cart.ANCHOR_DAY], 1)
+		self.assertEqual(
+			kept[cart.PAID_UNTIL], datetime(2026, 2, 28, 22, 30, 0)
+		)  # 1 March 00:30 in Kyiv, as UTC
+		doc = frappe.get_doc("Sales Order", order)
+		self.assertEqual(status.paid_text_of(doc), "Оплата за місяць: 3 місць, до 01.03.2026")
+		self.assertEqual(status.block(doc)["paid_until"], datetime(2026, 3, 1, 0, 30, 0))
+		handover.handover(order)
+		handover.mark(order, "done")
+		(row,) = servers.rows_of(ADMIN)
+		self.assertEqual(row["paid_until"].date().isoformat(), "2026-03-01")
+		self.assertEqual(row["orders"][0]["date"].isoformat(), "2026-02-01")
+		self.assertEqual(row["orders"][0]["paid_until"].date().isoformat(), "2026-03-01")
+
+	def test_a_payment_just_before_midnight_of_the_site_is_still_the_31st(self):
+		self.site_zone = "Europe/Kyiv"
+		order = self.new_server(
+			seats=3, paid_at=datetime(2026, 1, 31, 21, 30, 0), done=False
+		)  # 23:30 in Kyiv
+
+		self.assertEqual(self.kept(order)[cart.ANCHOR_DAY], 31)
+		self.assertEqual(self.kept(order)[cart.PAID_UNTIL], datetime(2026, 2, 28, 21, 30, 0))
+
+	def test_the_conversion_of_a_moment_goes_there_and_back(self):
+		self.site_zone = "Europe/Kyiv"
+		moment = datetime(2026, 7, 1, 12, 0, 0)
+
+		self.assertEqual(plan.local(moment), datetime(2026, 7, 1, 15, 0, 0))  # summer time, UTC+3
+		self.assertEqual(plan.utc(plan.local(moment)), moment)
+		self.assertIsNone(plan.local(None))
+
+
+class TestTheLimitsOfSeats(PlanCase):
+	def test_a_server_has_at_most_a_thousand_seats_for_an_order_for_added_seats_and_for_the_cart(self):
+		use_language(self, "uk")
+		self.assertEqual(plan.MAX_SEATS, 1000)
+		self.assertEqual(
+			servers.kind_problem(frappe._dict(seats=990, valid_until=None), "seats", 11), "max_seats"
+		)
+		self.assertIsNone(servers.kind_problem(frappe._dict(seats=990, valid_until=None), "seats", 10))
+		with self.assertRaises(frappe.ValidationError) as caught:
+			cart.check_min_seats(1001)
+		self.assertIn("1000", str(caught.exception))
+		cart.check_min_seats(1000)
+		self.assertIn("1000", servers.problem_text("max_seats"))
+		for lang, word in (("ru", "Максимальное"), ("en", "The most")):
+			use_language(self, lang)
+			self.assertIn(word, servers.problem_text("max_seats"))
+		order_server = self.new_server(seats=3)
+		with self.assertRaises(frappe.ValidationError):
+			self.make_order(
+				"tsth-acme",
+				items=((RENTAL, 1000),),
+				reserve=False,
+				hosting_action=cart.UPDATE_LICENCE,
+				hosting_kind="seats",
+			)
+		self.assertTrue(order_server)

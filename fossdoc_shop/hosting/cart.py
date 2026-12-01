@@ -54,6 +54,7 @@ PAID_AT = "hosting_paid_at"  # the moment of the payment, UTC (the rental licenc
 NOTE = "hosting_note"  # the last reason of a failure or of the owner's mark: a code or a short text, no addresses
 # the run of the automatic transport (the workflow run at the hosting that makes this order's server)
 SEATS_AFTER = "hosting_seats_after"  # the seats of the server after this order (kept, so the history needs no recomputing)
+ANCHOR_DAY = "hosting_anchor_day"  # the day of the month of every end of the paid period (the first paid day)
 PAID_UNTIL = "hosting_paid_until"  # the end of the paid period after this order: what the customer sees
 RUN_ID = "hosting_run_id"
 OLD_RUN_ID = "hosting_old_run_id"  # the run of the earlier send of the order (kept at GitHub), never taken for the new one
@@ -83,6 +84,7 @@ CONTROL_FIELDS = (
 	NOTE,
 	SEATS_AFTER,
 	PAID_UNTIL,
+	ANCHOR_DAY,
 	RUN_ID,
 	OLD_RUN_ID,
 	RUN_URL,
@@ -232,11 +234,19 @@ def ensure_fields():
 			"no_copy": 1,
 		},
 		{
+			"fieldname": ANCHOR_DAY,
+			"fieldtype": "Int",
+			"label": "Day of the month of the paid end",
+			"insert_after": PAID_UNTIL,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
 			"fieldname": RUN_STATE,
 			"fieldtype": "Select",
 			"options": "\n" + "\n".join(RUN_STATES),
 			"label": "Hosting run state",
-			"insert_after": PAID_UNTIL,
+			"insert_after": ANCHOR_DAY,
 			"read_only": 1,
 			"no_copy": 1,
 		},
@@ -328,9 +338,16 @@ def min_seats_text() -> str:
 
 
 def check_min_seats(qty: int) -> None:
-	"""A new server needs at least two seats; the order and the name step of the cart refuse fewer."""
+	"""A new server needs at least two seats and has at most `plan.MAX_SEATS`; the order and the name step of the cart refuse
+	other numbers."""
+	from fossdoc_shop.hosting import plan
+
 	if qty < MIN_SEATS:
 		frappe.throw(min_seats_text(), frappe.ValidationError)
+	if qty > plan.MAX_SEATS:
+		frappe.throw(
+			_("Максимальна кількість місць на сервері: {0}.").format(plan.MAX_SEATS), frappe.ValidationError
+		)
 
 
 def quotation_rental_qty(name: str) -> int:

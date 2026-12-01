@@ -203,6 +203,9 @@ class Rental:
 	paid_at: datetime | None = None  # UTC, naive; the clock at the moment of the call when not given
 	paid_until: datetime | None = None  # the end of the paid period; without it: the payment + months
 	buffer: int = 0  # whole months that the licence ends after the paid period
+	expires: datetime | None = (
+		None  # the end of the licence when it is already known (hosting/plan.py: the anchor day)
+	)
 	users: int | None = None  # the seats of the licence when they are not the rental line (added seats)
 	plan: object = field(default=None, compare=False, repr=False)  # hosting/plan.py: what the order pays for
 
@@ -216,9 +219,8 @@ def rental_spec(owner: str, users: int, version: str, rental: Rental) -> Spec:
 		users=users,
 		version=version,
 		tags=list(RENTAL_TAGS),
-		expires=(
-			rental.paid_until or paid_at.replace(microsecond=0) + relativedelta(months=int(rental.months))
-		)
+		expires=rental.expires
+		or (rental.paid_until or paid_at.replace(microsecond=0) + relativedelta(months=int(rental.months)))
 		+ relativedelta(months=int(rental.buffer)),
 		profile="rental",
 		plan=rental.plan,
@@ -446,12 +448,13 @@ def hosted_rental(order, paid_at: datetime | None = None) -> Rental | None:
 	paid_at = paid_at or order.get("hosting_paid_at") or datetime.now(timezone.utc).replace(tzinfo=None)
 	made = plan.compute(order, paid_at)
 	if made is None:
-		return Rental(months=config["rental_months"], paid_at=paid_at, buffer=config["licence_buffer_months"])
+		return None  # no licence can be made for this order (hosting/plan.py): it is left to the owner, who is told
 	rental = Rental(
 		months=config["rental_months"],
 		paid_at=paid_at,
 		paid_until=made.paid_until,
 		buffer=config["licence_buffer_months"],
+		expires=made.expires,
 		users=made.seats,
 	)
 	rental.plan = made
@@ -507,6 +510,11 @@ def issue_for_order(order_name: str, paid_at: datetime | None = None) -> str | N
 		paid_at = order.get("hosting_paid_at")
 	spec = order_spec(order, paid_at)
 	if spec is None:
+		if order.get("hosting_action") == "update-licence":
+			order.add_comment(
+				"Comment",
+				"No licence could be made for this payment: the owner decides.",
+			)
 		return None
 	content = generate(spec, license_key())
 	file = frappe.get_doc(

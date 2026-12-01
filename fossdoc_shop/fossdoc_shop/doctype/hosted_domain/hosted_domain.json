@@ -107,6 +107,13 @@
    "description": "The end of the paid period: what the customer sees. The licence ends later, by the buffer (Valid until)."
   },
   {
+   "fieldname": "anchor_day",
+   "label": "Day of the month of the paid end",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "description": "The first paid day of the month: every end of the paid period is this day or the last day of a shorter month."
+  },
+  {
    "fieldname": "topup_order",
    "label": "New licence on its way",
    "fieldtype": "Link",
@@ -128,6 +135,7 @@
   "seats",
   "valid_until",
   "paid_until",
+  "anchor_day",
   "topup_order"
  ],
  "permissions": [

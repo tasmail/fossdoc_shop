@@ -320,29 +320,27 @@ class TestSendAgain(TopupCase):
 	def blocked_by_another(self):
 		self.deployed("tsth-acme")
 		first = self.topup(seats=2)
+		second = self.topup(seats=6)  # both were made before either was paid
 		self.pay(first)
-		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", None)
-		second = self.topup(seats=6)
-		self.pay(first)  # (a repeated payment changes nothing)
-		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", first)
-		frappe.db.set_value("Sales Order", second, {cart.STATE: "failed", cart.NOTE: "topup_in_flight"})
+		self.pay(second, name="PAY-2")
+		frappe.db.set_value("Sales Order", second, {cart.STATE: "failed", cart.NOTE: "x"})
 		frappe.db.commit()
 		return first, second
 
-	def test_a_licence_that_lost_the_place_is_not_sent_while_another_is_on_its_way(self):
+	def test_a_licence_is_not_sent_again_while_an_earlier_payment_of_the_server_is_not_finished(self):
 		use_language(self, "en")
 		first, second = self.blocked_by_another()
 
 		self.assertFalse(handover.requeue(second))
+		self.assertEqual(handover.requeue_problem(second), "earlier")
 		self.assertEqual(self.hosting_state(second), "failed")
 		self.assertEqual(self.server()["topup_order"], first)  # the place was not taken from the first
 		frappe.set_user("Administrator")
 		with self.assertRaises(frappe.ValidationError) as caught:
 			desk.requeue(second)
-		self.assertIn("on its way", str(caught.exception))
-		self.assertEqual(self.server()["topup_order"], first)
+		self.assertIn("earlier payment", str(caught.exception))
 
-	def test_when_the_other_one_is_done_the_same_order_goes_out_and_holds_the_place(self):
+	def test_when_the_earlier_one_is_done_the_same_order_goes_out_and_holds_the_place(self):
 		first, second = self.blocked_by_another()
 		frappe.db.set_value("Sales Order", first, cart.STATE, "done")
 		servers.release_topup(first)
@@ -360,6 +358,7 @@ class TestSendAgain(TopupCase):
 		handover.set_instance(order, "removed")
 		frappe.db.set_value("Sales Order", new, {cart.STATE: "failed", cart.NOTE: "x"})
 		servers.release_topup(new)
+		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", None)
 		frappe.db.commit()
 
 		self.assertFalse(handover.requeue(new))
@@ -419,19 +418,19 @@ class TestThePayment(TopupCase):
 		self.assertEqual(self.server()["topup_order"], order)
 		self.assertTrue(self.jobs("handover.handover"))
 
-	def test_two_new_licences_paid_at_once_the_second_is_for_the_owner_not_installed(self):
+	def test_two_payments_made_before_either_was_paid_are_both_taken_and_the_second_waits_for_the_first(self):
 		self.deployed("tsth-acme")
-		first = self.topup(seats=2)
-		frappe.db.set_value("Hosted Domain", "tsth-acme", "topup_order", None)
+		first = self.topup(seats=5)
 		second = self.topup(seats=6)
 		self.pay(first)
 
-		self.pay(second)
+		self.pay(second, name="PAY-2")
 
 		self.assertEqual(self.hosting_state(first), "paid")
-		self.assertEqual(self.hosting_state(second), "failed")
-		self.assertEqual(frappe.db.get_value("Sales Order", second, cart.NOTE), "topup_in_flight")
+		self.assertEqual(self.hosting_state(second), "paid")  # not failed: it goes after the first
 		self.assertEqual(self.server()["topup_order"], first)
+		self.assertEqual(servers.earlier_unfinished(second), first)
+		self.assertIsNone(servers.earlier_unfinished(first))
 
 	def test_a_server_that_was_removed_after_the_order_is_for_the_owner(self):
 		order = self.deployed("tsth-acme")
@@ -530,6 +529,34 @@ class TestTheRunOfANewLicence(AutomaticCase):
 			self.server()["seats"], 3
 		)  # nothing is written to the server before the run succeeded
 		self.assertEqual(self.sent, [])
+
+	def test_two_payments_of_one_server_never_run_at_the_host_at_once_the_second_goes_after_the_first_ends(
+		self,
+	):
+		self.deployed()
+
+		def made(seats):
+			return self.make_order(
+				"tsth-acme",
+				items=((RENTAL, seats),),
+				reserve=False,
+				hosting_action=cart.UPDATE_LICENCE,
+				hosting_kind="seats",
+			)
+
+		first, second = made(2), made(3)
+		self.pay(first)
+		self.pay(second, name="PAY-2")
+
+		self.assertEqual(handover.handover(first), "started")
+		self.assertEqual(handover.handover(second), "waiting")  # the first is at the host
+		self.assertEqual(len(self.client.named("dispatch")), 1)
+		self.client.script = {"get_run": [("completed", "success")], "delete_run": [None]}
+		self.enqueued.clear()
+		automatic.poll(self.later(1))
+		self.assertEqual([kw["order"] for kw in self.jobs("handover.handover")], [second])
+		self.assertEqual(handover.handover(second), "started")
+		self.assertEqual(len(self.client.named("dispatch")), 2)
 
 	def test_after_the_success_the_server_has_its_new_seats_and_end_and_the_customer_one_short_mail(self):
 		self.deployed()

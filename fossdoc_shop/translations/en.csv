@@ -237,3 +237,6 @@ QR коди,QR codes
 Сума,Amount
 "Кожна оплата — за один місяць. Продовження оплачується за всі місця сервера; додаткові місця — за один повний місяць, термін «Оплачено до» не змінюється.",Each payment is for one month. A renewal is paid for all the seats of the server; added seats are paid for one full month and the «Paid until» date does not change.
 Не вдалося почати оплату. Спробуйте ще раз.,The payment could not be started. Try again.
+Максимальна кількість місць на сервері: {0}.,The most seats of a server: {0}.
+"Спочатку продовжіть оплату: додати місця можна, коли сервер оплачено.",Renew the payment first: seats can be added while the server is paid.
+Попередня оплата цього сервера ще не завершена.,The earlier payment of this server is not finished yet.

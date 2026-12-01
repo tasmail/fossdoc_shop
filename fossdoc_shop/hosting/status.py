@@ -68,7 +68,7 @@ def block(doc) -> dict | None:
 	}
 	if doc.get(cart.PAID_UNTIL):
 		# the end of what was paid for (the licence ends later, by the buffer: that date is not the customer's)
-		data["paid_until"] = doc.get(cart.PAID_UNTIL)
+		data["paid_until"] = plans.local(doc.get(cart.PAID_UNTIL))
 		data["paid_text"] = paid_text_of(doc)
 	data["text"] = text(word)
 	return data
@@ -113,7 +113,7 @@ def paid_text(order, plan) -> str:
 	from fossdoc_shop.hosting import store
 
 	months = store.settings()["rental_months"]
-	date = plan.paid_until.strftime("%d.%m.%Y")
+	date = plans.local(plan.paid_until).strftime("%d.%m.%Y")  # the day of the site, as the customer reads it
 	paid = plans.rental_qty(order)
 	if plan.kind == plans.SEATS:
 		return (

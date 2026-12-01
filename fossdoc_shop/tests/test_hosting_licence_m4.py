@@ -21,8 +21,9 @@ class TestPaymentMoment(HostedCase):
 
 		content = frappe.get_doc("File", file).get_content()
 		end = licensing.expiry_of(content.encode("utf-8") if isinstance(content, str) else content)
-		# one month paid (31 Jan -> 28 Feb, the last day of the shorter month), then the buffer of one month
-		self.assertEqual(end, datetime(2026, 3, 28, 10, 30, 15))
+		# one month paid (31 Jan -> 28 Feb, the last day of the shorter month), then the buffer of one month from the
+		# anchor day (the 31st): 31 March, the day does not drift
+		self.assertEqual(end, datetime(2026, 3, 31, 10, 30, 15))
 
 	def test_a_later_call_uses_the_payment_time_that_the_order_kept(self):
 		order = self.make_order()
