@@ -226,6 +226,7 @@ def backfill() -> int:
 	once here (the patch), so the page never parses a licence file. The paid end of a server is the end of its licence less
 	the buffer (the licence of an older server was made for the whole term, which is all that is known); the same for each
 	of its orders. Returns how many rows were written."""
+	cart.ensure_fields()  # the fields that the plan is written into exist (the patches run before the hook that makes them)
 	buffer = store.settings()["licence_buffer_months"]
 	count = 0
 	for row in frappe.get_all(
@@ -284,7 +285,14 @@ def record_done(order: str) -> None:
 	kept = frappe.db.get_value(
 		"Sales Order", order, [cart.SEATS_AFTER, cart.PAID_UNTIL, cart.ANCHOR_DAY], as_dict=True
 	)
-	values = {"seats": int(kept[cart.SEATS_AFTER] or 0) or seats_of(order)}
+	values = {}
+	if kept[cart.SEATS_AFTER]:
+		values["seats"] = int(kept[cart.SEATS_AFTER])
+	elif frappe.db.get_value("Sales Order", order, cart.ACTION) != cart.UPDATE_LICENCE:
+		values["seats"] = seats_of(
+			order
+		)  # a new server that kept no plan (marked by the owner): its line is its seats
+	# an update that kept no plan (marked by the owner after `unknown`) writes no seats: its line may be only the added ones
 	if kept[cart.PAID_UNTIL]:
 		values["paid_until"] = kept[cart.PAID_UNTIL]
 		values["anchor_day"] = kept[cart.ANCHOR_DAY] or plan.anchor_of(kept[cart.PAID_UNTIL])

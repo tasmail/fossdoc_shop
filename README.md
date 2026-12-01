@@ -152,8 +152,8 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
     The plan is computed when the licence is made and kept on the order (`hosting_seats_after`, `hosting_paid_until`,
     `hosting_anchor_day`), and the server gets its seats and dates only after the run succeeded. **The orders of one server are a chain:**
     the plan of an order starts from the plan that the latest earlier PAID order of the server kept (the row of the server only when there
-    is none), under a lock of the server row, so two orders that were made before either was paid add up (two renewals are two months,
-    seats added twice are 5+3 then +2 = 10) and none overwrites the other; a renewal that no longer pays for all the seats of the server by
+    is none), under a lock of the server row with LOCKING reads (a plain read would see the snapshot that the transaction opened before the other payment committed), so two orders that were made before either was paid add up (two renewals are two months,
+    seats added twice are 5+3 then +2 = 10) and none overwrites the other; the chain follows the order in which the plans are made (a payment that gets the lock after one with a later moment takes the moment one second after it, so the host runs, in the order of the moment, agree with the plans), and an order that has no plan is not planned again after a later one was; a renewal that no longer pays for all the seats of the server by
     then, or added seats that would get a licence that has ended, get no licence and are marked for the owner (`unknown`, a mail).
     The host runs of one server are served in the paid order, never two at once: a later order waits in `paid` (no attempt spent) until the
     earlier one is done, is woken when it ends, and when the earlier one waits for the owner (failed, unknown) the later one says so in its

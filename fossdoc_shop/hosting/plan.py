@@ -29,7 +29,7 @@ recomputing.
 
 import calendar
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import frappe
@@ -116,12 +116,14 @@ def rental_qty(doc) -> int:
 
 
 def server_row(subdomain: str):
-	return (
-		frappe.db.get_value(
-			store.DOCTYPE, subdomain, ["seats", "paid_until", "valid_until", "anchor_day"], as_dict=True
-		)
-		or frappe._dict()
+	"""The row of the server, read with a LOCKING read: after the lock of `lock_server` it is the latest committed state, not the
+	snapshot that the transaction opened earlier (the database reads a snapshot for a plain SELECT)."""
+	rows = frappe.db.sql(
+		"SELECT seats, paid_until, valid_until, anchor_day FROM `tabHosted Domain` WHERE name = %s FOR UPDATE",
+		(subdomain,),
+		as_dict=True,
 	)
+	return rows[0] if rows else frappe._dict()
 
 
 def lock_server(subdomain: str) -> None:
@@ -130,23 +132,27 @@ def lock_server(subdomain: str) -> None:
 	frappe.db.sql("SELECT name FROM `tabHosted Domain` WHERE name = %s FOR UPDATE", (subdomain,))
 
 
-def start_of(doc, buffer: int):
-	"""(seats, paid_until, anchor) of the server before this order: what the latest earlier paid order of the server kept, or the
-	row of the server when there is none; (0, None, 0) when nothing is known."""
-	name = doc.get("name")
-	rows = frappe.db.sql(
-		"SELECT hosting_seats_after, hosting_paid_until, hosting_anchor_day FROM `tabSales Order`"
+def counted(doc) -> list:
+	"""The other orders of the server that were paid, are not given up and kept a plan, the latest paid first. A LOCKING read:
+	what a payment that overlaps this one has committed is seen even though this transaction began before it."""
+	return frappe.db.sql(
+		"SELECT name, hosting_seats_after, hosting_paid_until, hosting_anchor_day, hosting_paid_at FROM `tabSales Order`"
 		" WHERE hosting_subdomain = %s AND name != %s AND docstatus < 2 AND hosting_state IN %s"
 		" AND hosting_paid_at IS NOT NULL AND hosting_paid_until IS NOT NULL AND IFNULL(hosting_seats_after, 0) > 0"
-		" ORDER BY hosting_paid_at DESC, creation DESC LIMIT 1",
-		(doc.get(cart.SUBDOMAIN), name or "", COUNTING),
+		" ORDER BY hosting_paid_at DESC, creation DESC FOR UPDATE",
+		(doc.get(cart.SUBDOMAIN), doc.get("name") or "", COUNTING),
 		as_dict=True,
 	)
-	if rows:
-		row = rows[0]
+
+
+def start_of(others: list, subdomain: str, buffer: int):
+	"""(seats, paid_until, anchor) of the server before this order: what the latest earlier paid order of the server kept, or the
+	row of the server when there is none; (0, None, 0) when nothing is known."""
+	if others:
+		row = others[0]
 		anchor = row.hosting_anchor_day or anchor_of(row.hosting_paid_until)
 		return int(row.hosting_seats_after), row.hosting_paid_until, anchor
-	row = server_row(doc.get(cart.SUBDOMAIN))
+	row = server_row(subdomain)
 	paid = row.get("paid_until") or (
 		add_local_months(row.valid_until, -buffer) if row.get("valid_until") else None
 	)
@@ -156,9 +162,13 @@ def start_of(doc, buffer: int):
 
 def compute(doc, paid_at: datetime) -> Plan | None:
 	"""The plan of an order paid at `paid_at` (UTC, no zone), or None when the order cannot be made into a licence: it is not
-	a rental order of a kind that is known, a renewal does not pay for all the seats the server has by then, or the added
-	seats would get a licence that has ended (the owner is told: the licence is `None`). A plan that the order already keeps
-	is returned as it is."""
+	a rental order of a kind that is known, a renewal does not pay for all the seats the server has by then, the added seats
+	would get a licence that has ended, or a LATER order of the server is already planned (this one would have to go before it:
+	the owner is told, the licence is `None`). A plan that the order already keeps is returned as it is.
+
+	The order of the chain is the order in which the plans are made (the lock of the server): a payment that gets the lock after
+	one with a later `paid_at` takes a moment one second after it, so that the host runs (in the order of `hosting_paid_at`) and the
+	plans agree. That moment is written to the order here and kept by `handover.on_paid`."""
 	kind = kind_of(doc)
 	if not kind:
 		return None
@@ -184,8 +194,20 @@ def compute(doc, paid_at: datetime) -> Plan | None:
 		anchor = anchor_of(paid_at)
 		paid_until = add_local_months(paid_at, months, anchor)
 		return Plan(NEW, qty, paid_until, anchor=anchor, expires=add_local_months(paid_until, buffer, anchor))
-	lock_server(doc.get(cart.SUBDOMAIN))
-	have, base, anchor = start_of(doc, buffer)
+	subdomain = doc.get(cart.SUBDOMAIN)
+	lock_server(subdomain)
+	others = counted(doc)
+	latest = others[0].hosting_paid_at if others else None
+	own = frappe.db.get_value("Sales Order", doc.get("name"), cart.PAID_AT) if doc.get("name") else None
+	if own:
+		if latest and latest > own:
+			return None  # a later order is already planned: this one would have to go before it
+		paid_at = max(paid_at, own)
+	elif latest and paid_at <= latest:
+		paid_at = latest + timedelta(seconds=1)  # the chain and the host runs follow the order of the plans
+	if doc.get("name") and not own:
+		frappe.db.set_value("Sales Order", doc.get("name"), cart.PAID_AT, paid_at, update_modified=False)
+	have, base, anchor = start_of(others, subdomain, buffer)
 	if kind == SEATS:
 		if not base or have + qty > MAX_SEATS:
 			return None

@@ -9,7 +9,7 @@ import frappe
 
 from fossdoc_shop import licensing, overrides, payment
 from fossdoc_shop.hosting import api, cart, desk, handover, plan, servers, state, status, store
-from fossdoc_shop.tests.hosting_case import ADMIN, OTHER, RENTAL, HostedCase
+from fossdoc_shop.tests.hosting_case import ADMIN, OTHER, RENTAL, HostedCase, run_threads
 from fossdoc_shop.tests.seed import use_language
 
 PAID = datetime(2026, 1, 31, 10, 30, 15)
@@ -26,9 +26,10 @@ class PlanCase(HostedCase):
 		super().setUp()
 		# the dates of these tests are in the past of the real clock: the check that added seats are not sold when the licence
 		# is about to end is tested apart, with its own clock
-		patcher = patch.object(servers, "licence_ends_soon", lambda row: False)
-		patcher.start()
-		self.addCleanup(patcher.stop)
+		for target, name in ((servers, "licence_ends_soon"), (handover, "licence_ended_before_launch")):
+			patcher = patch.object(target, name, lambda *a: False)
+			patcher.start()
+			self.addCleanup(patcher.stop)
 
 	def server(self, name="tsth-acme"):
 		return frappe.db.get_value(
@@ -192,10 +193,20 @@ class TestRenewal(PlanCase):
 			hosting_action=cart.UPDATE_LICENCE,
 			hosting_kind="renew",
 		)
-		doc = frappe.get_doc("Sales Order", order)
+		other = self.make_order(
+			"tsth-acme",
+			items=((RENTAL, 3),),
+			reserve=False,
+			hosting_action=cart.UPDATE_LICENCE,
+			hosting_kind="renew",
+		)
 
-		self.assertTrue(plan.compute(doc, datetime(2026, 9, 5, 12, 0, 0)).fallback)
-		self.assertFalse(plan.compute(doc, PAID + timedelta(days=3)).fallback)
+		self.assertTrue(
+			plan.compute(frappe.get_doc("Sales Order", order), datetime(2026, 9, 5, 12, 0, 0)).fallback
+		)
+		self.assertFalse(
+			plan.compute(frappe.get_doc("Sales Order", other), PAID + timedelta(days=3)).fallback
+		)
 
 	def test_a_renewal_pays_all_the_seats_and_nothing_else_is_taken(self):
 		self.new_server(seats=3)
@@ -950,3 +961,237 @@ class TestTheLimitsOfSeats(PlanCase):
 				hosting_kind="seats",
 			)
 		self.assertTrue(order_server)
+
+
+class TestTwoConnections(Chain):
+	"""The plans of two payments that overlap in time (review): the second must see what the first committed."""
+
+	def request(self, order):
+		return frappe._dict(reference_doctype="Sales Order", reference_name=order, name=f"PAY-{order}")
+
+	def test_the_second_plan_sees_the_first_even_though_it_began_before_the_first_committed(self):
+		import threading
+		import time
+
+		self.new_server(seats=3)  # paid until 28 Feb, the 31st
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		snapshot, planned = threading.Event(), threading.Event()
+		first_at, second_at = (
+			PAID + timedelta(days=4),
+			PAID + timedelta(days=3),
+		)  # the second paid EARLIER, locks later
+
+		def one():
+			snapshot.wait(15)
+			licensing.issue_for_order(first, paid_at=first_at)
+			handover.on_paid(self.request(first), first_at)
+			planned.set()
+			time.sleep(1.0)  # holds the lock of the server, not committed: the second is waiting for it
+
+		def two():
+			frappe.db.sql("SELECT COUNT(*) FROM tabFile")  # the snapshot of this transaction is opened now
+			snapshot.set()
+			planned.wait(15)
+			licensing.issue_for_order(second, paid_at=second_at)
+			handover.on_paid(self.request(second), second_at)
+
+		_results, errors = run_threads(frappe.local.site, [one, two])
+
+		self.assertEqual(errors, [])
+		a, b = self.kept(first), self.kept(second)
+		self.assertEqual(a[cart.PAID_UNTIL], datetime(2026, 3, 31, 10, 30, 15))
+		self.assertEqual(
+			b[cart.PAID_UNTIL], datetime(2026, 4, 30, 10, 30, 15)
+		)  # after the first: two months, not one
+		paid = {o: frappe.db.get_value("Sales Order", o, cart.PAID_AT) for o in (first, second)}
+		self.assertEqual(
+			paid[second], paid[first] + timedelta(seconds=1)
+		)  # the chain and the host runs agree
+		self.assertEqual(servers.earlier_unfinished(second), first)
+		self.assertIsNone(servers.earlier_unfinished(first))
+
+	def test_two_seat_additions_that_overlap_add_up(self):
+		import threading
+		import time
+
+		self.new_server(seats=5)
+		first, second = self.unpaid("seats", 3), self.unpaid("seats", 2)
+		snapshot, planned = threading.Event(), threading.Event()
+
+		def one():
+			snapshot.wait(15)
+			licensing.issue_for_order(first, paid_at=PAID + timedelta(days=3))
+			handover.on_paid(self.request(first), PAID + timedelta(days=3))
+			planned.set()
+			time.sleep(1.0)
+
+		def two():
+			frappe.db.sql("SELECT COUNT(*) FROM tabFile")
+			snapshot.set()
+			planned.wait(15)
+			licensing.issue_for_order(second, paid_at=PAID + timedelta(days=4))
+			handover.on_paid(self.request(second), PAID + timedelta(days=4))
+
+		_results, errors = run_threads(frappe.local.site, [one, two])
+
+		self.assertEqual(errors, [])
+		self.assertEqual((self.kept(first)[cart.SEATS_AFTER], self.kept(second)[cart.SEATS_AFTER]), (8, 10))
+		self.assertIn("<MaxUserAccounts>10</MaxUserAccounts>", licence_of(second).decode())
+
+
+class TestTheChainFollowsTheOrderOfThePlans(Chain):
+	def test_a_payment_with_an_earlier_moment_that_is_planned_later_goes_after_the_other_not_before_it(self):
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(first, PAID + timedelta(days=9))
+
+		# the way the payment goes: the licence is made (the plan), then the hook of the payment books it
+		licensing.issue_for_order(
+			second, paid_at=PAID + timedelta(days=2)
+		)  # paid earlier by the clock, planned after
+		self.pay(second, name="PAY-SECOND", paid_at=PAID + timedelta(days=2))
+
+		self.assertEqual(self.kept(second)[cart.PAID_UNTIL], datetime(2026, 4, 30, 10, 30, 15))
+		self.assertGreater(
+			frappe.db.get_value("Sales Order", second, cart.PAID_AT),
+			frappe.db.get_value("Sales Order", first, cart.PAID_AT),
+		)
+		self.assertEqual(
+			handover.handover(second), "waiting"
+		)  # it does not run first with the seats and dates of the other
+		self.assertEqual(handover.handover(first), "handed_over")
+		self.assertTrue(handover.mark(first, "done"))
+		self.assertEqual(self.server()["paid_until"], datetime(2026, 3, 31, 10, 30, 15))
+		self.assertEqual(handover.handover(second), "handed_over")
+		self.assertTrue(handover.mark(second, "done"))
+		self.assertEqual(
+			self.server()["paid_until"], datetime(2026, 4, 30, 10, 30, 15)
+		)  # the payment is not lost
+
+	def test_an_order_that_has_no_plan_is_not_planned_again_after_a_later_one_was(self):
+		self.new_server(seats=3)
+		order = self.unpaid("seats", 1)
+		later = self.unpaid("seats", 1)
+		frappe.db.set_value(
+			"Sales Order", order, cart.PAID_AT, PAID + timedelta(days=3)
+		)  # paid, but no licence was made
+		self.pay_issue(later, PAID + timedelta(days=5))
+
+		self.assertIsNone(
+			plan.compute(frappe.get_doc("Sales Order", order), PAID + timedelta(days=3))
+		)  # for the owner
+
+	def test_the_plan_that_an_order_kept_is_not_changed_by_a_repeated_call_when_later_orders_exist(self):
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		file = self.pay_issue(first, PAID + timedelta(days=3))
+		self.pay_issue(second, PAID + timedelta(days=4))
+		kept = self.kept(first)
+
+		self.assertEqual(licensing.issue_for_order(first), file)
+		self.assertEqual(self.kept(first), kept)
+
+
+class TestTheLowerFindings(Chain):
+	def test_an_update_marked_done_by_the_owner_without_a_plan_does_not_write_the_added_seats_as_the_total(
+		self,
+	):
+		self.new_server(seats=3)
+		order = self.unpaid("seats", 2)
+		self.pay(order, name="PAY-X", paid_at=PAID + timedelta(days=3))
+		handover.handover(order)
+		# the owner found it `unknown` (no licence) and marks it done: no plan is kept on the order
+		frappe.db.set_value("Sales Order", order, {cart.SEATS_AFTER: 0, cart.PAID_UNTIL: None})
+
+		servers.record_done(order)
+
+		self.assertEqual(self.server()["seats"], 3)  # not 2
+
+	def test_a_payment_that_is_refused_without_the_owner_hands_its_place_to_the_next_one_at_once(self):
+		self.new_server(seats=3)
+		first, second = self.unpaid("renew", 3), self.unpaid("renew", 3)
+		self.pay_issue(first, PAID + timedelta(days=3))
+		self.pay_issue(second, PAID + timedelta(days=4))
+		handover.handover(first)
+		self.enqueued.clear()
+
+		self.assertTrue(handover.apply_result(first, "refused", 0, reason="host_refused"))
+
+		self.assertEqual(self.server()["topup_order"], second)
+		self.assertEqual([kw["order"] for kw in self.jobs("handover.handover")], [second])
+
+
+class TestTheLaunchChecksTheEndAgain(HostedCase):
+	def test_added_seats_whose_licence_has_ended_by_the_time_they_go_are_marked_and_the_owner_told(self):
+		order = self.make_order("tsth-acme", items=((RENTAL, 3),))
+		self.pay(order, paid_at=PAID)
+		licensing.issue_for_order(order, paid_at=PAID)
+		handover.handover(order)
+		handover.mark(order, "done")
+		with patch.object(servers, "licence_ends_soon", lambda row: False):
+			late = self.make_order(
+				"tsth-acme",
+				items=((RENTAL, 1),),
+				reserve=False,
+				hosting_action=cart.UPDATE_LICENCE,
+				hosting_kind="seats",
+			)
+		self.pay(late, name="PAY-LATE", paid_at=PAID + timedelta(days=5))
+		licensing.issue_for_order(
+			late, paid_at=PAID + timedelta(days=5)
+		)  # while the server was paid: a licence was made
+		self.configure(failure_mail="owner-note@example.org")
+		sent = []
+
+		with patch.object(frappe, "sendmail", lambda **kw: sent.append(kw)):
+			result = handover.handover(late)  # now (December 2026) the end of that licence is long past
+
+		self.assertEqual(result, "unknown")
+		self.assertEqual(frappe.db.get_value("Sales Order", late, cart.NOTE), "licence_ended")
+		self.assertEqual(len(sent), 1)
+		self.assertEqual(int(frappe.db.get_value("Sales Order", late, cart.DISPATCHES) or 0), 0)
+
+	def test_added_seats_whose_licence_is_still_ahead_go_as_before(self):
+		order = self.make_order("tsth-acme", items=((RENTAL, 3),))
+		self.pay(order)
+		licensing.issue_for_order(order)
+		handover.handover(order)
+		handover.mark(order, "done")
+		late = self.make_order(
+			"tsth-acme",
+			items=((RENTAL, 1),),
+			reserve=False,
+			hosting_action=cart.UPDATE_LICENCE,
+			hosting_kind="seats",
+		)
+		self.pay(late, name="PAY-LATE")
+		licensing.issue_for_order(late)
+
+		self.assertEqual(handover.handover(late), "handed_over")
+
+
+class TestThePatchOnASiteWithoutTheFields(PlanCase):
+	def test_the_patch_makes_the_fields_of_the_orders_before_it_writes_into_them(self):
+		from fossdoc_shop.patches import monthly_payment_model as patch_
+
+		order = self.new_server(seats=3)
+		frappe.db.set_value("Hosted Domain", "tsth-acme", {"paid_until": None, "anchor_day": 0})
+		frappe.db.commit()
+		fields = (cart.PAID_UNTIL, cart.SEATS_AFTER, cart.ANCHOR_DAY)
+		for field in fields:  # a site that was migrated before these fields existed
+			name = frappe.db.get_value("Custom Field", {"dt": "Sales Order", "fieldname": field})
+			if name:
+				frappe.delete_doc("Custom Field", name, force=1, ignore_permissions=True)
+			if frappe.db.has_column("Sales Order", field):
+				frappe.db.sql_ddl(f"ALTER TABLE `tabSales Order` DROP COLUMN `{field}`")
+		frappe.clear_cache(doctype="Sales Order")
+		self.assertFalse(any(frappe.get_meta("Sales Order").has_field(f) for f in fields))
+		self.addCleanup(cart.ensure_fields)
+
+		patch_.execute()  # must not fail on the missing columns
+
+		frappe.clear_cache(doctype="Sales Order")
+		self.assertTrue(all(frappe.get_meta("Sales Order").has_field(f) for f in fields))
+		self.assertTrue(all(frappe.db.has_column("Sales Order", f) for f in fields))
+		self.assertIsNotNone(self.server()["paid_until"])
+		self.assertIsNotNone(frappe.db.get_value("Sales Order", order, cart.PAID_UNTIL))

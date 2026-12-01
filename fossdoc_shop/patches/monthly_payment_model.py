@@ -9,10 +9,13 @@
 
 import frappe
 
-from fossdoc_shop.hosting import servers
+from fossdoc_shop.hosting import cart, servers
 
 
 def execute():
+	# the custom fields of the orders are made by `cart.ensure_fields` after the migration; this patch runs before that, so they are
+	# made here first (idempotent): the plan of an order is written into them
+	cart.ensure_fields()
 	rows = frappe.db.sql(
 		"SELECT value FROM tabSingles WHERE doctype = 'Hosting Settings' AND field = 'rental_months'"
 	)

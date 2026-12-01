@@ -15,6 +15,8 @@ The rules, in the order the code applies them:
   `blocked` is set only by the owner's mark `refused`.
 """
 
+from datetime import timedelta
+
 import frappe
 from frappe import _
 
@@ -22,6 +24,7 @@ from fossdoc_shop.hosting import (
 	cart,
 	namecheck,
 	package,
+	plan,
 	reservation,
 	servers,
 	state,
@@ -75,6 +78,10 @@ def on_paid(request, paid_at=None) -> None:
 
 
 def _on_paid(order: str, payment: str | None, paid_at) -> None:
+	# the plan of a payment of a server may have moved the moment of the payment after a later one (hosting/plan.py): keep it
+	kept = frappe.db.get_value("Sales Order", order, cart.PAID_AT)
+	if kept and paid_at and kept > paid_at:
+		paid_at = kept
 	# the guard of the double payment: the first call moves '' -> paid, a second one changes nothing
 	if not state.move(order, "paid", ("",), values={cart.PAID_AT: paid_at, cart.ATTEMPT: 0}):
 		state.comment(order, f"Second payment booked ({payment or 'a Payment Request'}).")
@@ -181,6 +188,21 @@ def handover(order: str) -> str:
 		return result
 
 
+def licence_ended_before_launch(order: str) -> bool:
+	"""Added seats that waited behind an earlier payment are checked again when they finally go: the end of the licence that they
+	carry must still be ahead (the plan checked it at the payment only). Then the owner is told instead of a doomed update."""
+	row = frappe.db.get_value(
+		"Sales Order", order, [cart.KIND, cart.PAID_UNTIL, cart.ANCHOR_DAY], as_dict=True
+	)
+	if not row or row[cart.KIND] != plan.SEATS or not row[cart.PAID_UNTIL]:
+		return False
+	buffer = store.settings()["licence_buffer_months"]
+	expires = plan.add_local_months(
+		row[cart.PAID_UNTIL], buffer, row[cart.ANCHOR_DAY] or plan.anchor_of(row[cart.PAID_UNTIL])
+	)
+	return expires <= state.utcnow() + timedelta(days=plan.MIN_LICENCE_DAYS)
+
+
 def wait_for_earlier(order: str) -> bool:
 	"""The host runs of one server go in the paid order and never two at once: an order whose earlier payment of the server is not
 	finished waits (no attempt is spent). When the earlier one waits for the owner (failed or unknown) the later one says so in its
@@ -212,6 +234,12 @@ def _handover(order: str, attempt: int, config: dict) -> str:
 		frappe.db.commit()
 		return result
 	frappe.db.commit()  # the licence that the build may have made
+	if licence_ended_before_launch(order):
+		result = finish(order, attempt, UNKNOWN, "licence_ended")
+		from fossdoc_shop.hosting import automatic
+
+		automatic.notify_review(order, "licence_ended")
+		return result
 	chosen, fallback = transport.get_transport(config["transport"])
 	note = "transport_fallback" if fallback else ""
 	prepared = chosen.prepare(made)
@@ -346,8 +374,10 @@ def apply_result(
 			topup_mail.enqueue(
 				order
 			)  # the host sends the buyer nothing for a new licence: the shop says it is done
-	if moved and result == REFUSED and by_owner:
-		servers.release_topup(order)
+	if moved and result == REFUSED:
+		servers.release_topup(
+			order
+		)  # the place of a refused payment goes to the next one at once, whoever refused
 		servers.wake_next(order)
 	if moved:
 		state.comment(order, f"Hosting: {result}" + (f" ({reason})" if by_owner and reason else ""))
