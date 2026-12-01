@@ -47,6 +47,7 @@ doc_events = {
 	"Quotation": {
 		"before_insert": "fossdoc_shop.orders.set_language",
 		"before_validate": "fossdoc_shop.orders.limit_quantities",
+		"validate": "fossdoc_shop.hosting.cart.reset_topup_marker",
 	},
 	"Sales Order": {
 		"before_insert": "fossdoc_shop.orders.set_language",
