@@ -162,6 +162,14 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
       holds. A front end that lets the customer switch between "new" and "existing" must call the matching method at every switch
       (the cart of an order that was placed is never reused: the next cart starts empty). A cart whose rental line is removed holds
       no hosting values when it is ordered again (the order drops them).
+  - Entry points to "Мої сервери" (`/my-servers`): (1) the item "Мої сервери" in the menu of the customer portal, the left menu of
+    every portal page. `setup.ensure_portal_menu` (install and every migration) adds it to the table `menu` of Portal Settings once
+    (route `/my-servers`, role `Customer`, so a guest and a user who is not a customer do not get it; an item with that route, standard
+    or custom, is never added again or changed, so what the managers did with it stays). It is enabled only while `Hosting Settings.enabled`
+    is on: saving the switch turns the item on or off (`HostingSettings.on_update`); a row that the managers removed is not made again by
+    the switch. (2) The page uses the same portal menu (`show_sidebar`). (3) The status block of the order page of a server links to it.
+    The link "Кабінет" in the header and the links in the price and cart pages belong to the site: the page address is `/my-servers`; the
+    cart links use `fossdoc_shop.hosting.api.my_servers` and `save_cart_fields` / `save_cart_topup` as described above.
   - The order page shows the address, the state in the customer's words and the end of the licence; a lost or refused name gets a form
     (`hosting.api.choose_name`).
 

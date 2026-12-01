@@ -189,6 +189,45 @@ def ensure_licence_updated_mail(overwrite: bool = False):
 		doc.insert(ignore_permissions=True)
 
 
+PORTAL_ROUTE = "/my-servers"
+PORTAL_TITLE = "Мої сервери"
+PORTAL_ROLE = "Customer"  # a logged-in customer of the portal; a guest does not have it
+
+
+def ensure_portal_menu():
+	"""The item "Мої сервери" in the menu of the customer portal (Portal Settings, the table `menu`: the supported place that
+	Frappe renders as the left menu of every portal page). Made once: an item with the route is never made again or
+	changed, so what the managers did with it (a title, off, deleted from the table and added elsewhere) stays. It starts
+	enabled only when the hosting is on; `HostingSettings.on_update` follows the switch afterwards."""
+	settings = frappe.get_doc("Portal Settings")
+	if any(row.route == PORTAL_ROUTE for row in [*settings.get("menu"), *settings.get("custom_menu")]):
+		return
+	from fossdoc_shop.hosting import store
+
+	settings.append(
+		"menu",
+		{
+			"title": PORTAL_TITLE,
+			"route": PORTAL_ROUTE,
+			"enabled": 1 if store.settings()["enabled"] else 0,
+			"reference_doctype": "Hosted Domain",  # a name that exists: Frappe drops items of a missing DocType
+			"role": PORTAL_ROLE,
+		},
+	)
+	settings.save(ignore_permissions=True)
+
+
+def set_portal_menu_enabled(enabled: bool) -> None:
+	"""The item follows the switch of the hosting (called when the switch is saved): off hides it, on shows it. A row that
+	the managers removed is not made again here."""
+	settings = frappe.get_doc("Portal Settings")
+	rows = [row for row in [*settings.get("menu"), *settings.get("custom_menu")] if row.route == PORTAL_ROUTE]
+	if rows and any(bool(row.enabled) != bool(enabled) for row in rows):
+		for row in rows:
+			row.enabled = 1 if enabled else 0
+		settings.save(ignore_permissions=True)
+
+
 def refresh_templates():
 	"""Replace the letter, the offer and the letter head with the texts of the app (`bench execute`)."""
 	ensure_calculation_mail(overwrite=True)

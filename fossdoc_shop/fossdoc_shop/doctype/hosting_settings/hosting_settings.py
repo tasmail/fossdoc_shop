@@ -63,3 +63,11 @@ class HostingSettings(Document):
 					_("Неправильне значення поля «{0}».").format(_(self.meta.get_label(name))),
 					frappe.ValidationError,
 				)
+
+	def on_update(self):
+		"""The item "Мої сервери" of the portal menu is shown while the hosting is on."""
+		before = self.get_doc_before_save()
+		if before is None or bool(before.enabled) != bool(self.enabled):
+			from fossdoc_shop import setup
+
+			setup.set_portal_menu_enabled(bool(self.enabled))

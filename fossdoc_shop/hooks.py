@@ -26,6 +26,7 @@ after_install = [
 	"fossdoc_shop.setup.ensure_calculation_mail",
 	"fossdoc_shop.setup.ensure_payment_mail",
 	"fossdoc_shop.setup.ensure_licence_updated_mail",
+	"fossdoc_shop.setup.ensure_portal_menu",
 ]
 after_migrate = [
 	"fossdoc_shop.orders.ensure_item_fields",
@@ -33,6 +34,7 @@ after_migrate = [
 	"fossdoc_shop.setup.ensure_calculation_mail",
 	"fossdoc_shop.setup.ensure_payment_mail",
 	"fossdoc_shop.setup.ensure_licence_updated_mail",
+	"fossdoc_shop.setup.ensure_portal_menu",
 	"fossdoc_shop.rates.refresh",
 ]
 
