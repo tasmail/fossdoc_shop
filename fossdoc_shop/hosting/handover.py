@@ -363,7 +363,21 @@ def apply_result(
 	if result == DONE:
 		moved = state.move(order, DONE, FROM_STATES[DONE], values=values)  # any attempt: the server exists
 	else:
-		moved = state.move(order, result, FROM_STATES[result], attempt=attempt, values=values)
+		from_states = FROM_STATES[result]
+		if (
+			result == REFUSED
+			and by_owner
+			and frappe.db.get_value("Sales Order", order, cart.ACTION) == cart.UPDATE_LICENCE
+		):
+			from_states = (
+				*from_states,
+				"paid",
+			)  # a later payment that waits (held by an earlier one) can be refused by the owner
+		moved = state.move(order, result, from_states, attempt=attempt, values=values)
+		if moved and result == REFUSED and by_owner and plan.tail_is_later(order):
+			# a payment that planned a later order of the server committed after the check of `mark`: this one cannot be given up
+			frappe.db.rollback()
+			frappe.throw(_("Спочатку відхиліть пізніші замовлення цього сервера."), frappe.ValidationError)
 		if moved and result == REFUSED and by_owner:
 			frappe.db.sql(
 				"UPDATE `tabHosted Domain` SET status = %s WHERE name = %s AND first_order = %s",

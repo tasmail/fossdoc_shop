@@ -1341,9 +1341,7 @@ class TestTheTailOfTheChain(Chain):
 		self.assertEqual(frappe.db.get_value("Sales Order", order, [cart.PAID_AT, cart.PAID_UNTIL]), before)
 
 
-class TestTheMiddleOfAChain(Chain):
-	"""A payment in the middle of a chain is not given up (review): the owner refuses from the end, and the host's refusal holds."""
-
+class ThreePayments(Chain):
 	def three(self):
 		self.new_server(seats=3)
 		a, b, c = self.unpaid("renew", 3), self.unpaid("renew", 3), self.unpaid("renew", 3)
@@ -1354,6 +1352,10 @@ class TestTheMiddleOfAChain(Chain):
 
 	def tail(self):
 		return frappe.db.get_value("Hosted Domain", "tsth-acme", "plan_order")
+
+
+class TestTheMiddleOfAChain(ThreePayments):
+	"""A payment in the middle of a chain is not given up (review): the owner refuses from the end, and the host's refusal holds."""
 
 	def test_the_owner_refuses_from_the_end_of_the_chain_and_the_tail_goes_back_one_step_each_time(self):
 		use_language(self, "uk")
@@ -1499,3 +1501,59 @@ class TestTheStatementsAreParsedNotGrepped(HostedCase):
 					self.assertNotIn("FOR UPDATE", text, f"{path.name}: a locking read of orders")
 					self.assertNotIn("LOCK IN SHARE MODE", text)
 		self.assertGreaterEqual(seen, 4)  # the statements of plan.py and servers.py were found
+
+
+class TestTheOwnerRefusesFromTheEndOfAChainThatWaits(ThreePayments):
+	def test_the_later_payments_that_wait_in_paid_can_be_refused_from_the_end_and_the_earlier_one_after_them(
+		self,
+	):
+		a, b, c = self.three()  # all three are `paid`: B and C wait behind A
+		self.assertEqual({self.hosting_state(o) for o in (a, b, c)}, {"paid"})
+
+		with self.assertRaises(frappe.ValidationError):
+			handover.mark(a, "refused", "x")  # A has later ones
+		self.assertTrue(handover.mark(c, "refused", "x"))  # C waits in paid and is the end
+		self.assertEqual((self.hosting_state(c), self.tail()), ("refused", b))
+		self.assertTrue(handover.mark(b, "refused", "x"))
+		self.assertEqual((self.hosting_state(b), self.tail()), ("refused", a))
+		self.assertTrue(handover.mark(a, "refused", "x"))
+		self.assertEqual(self.hosting_state(a), "refused")
+
+	def test_a_new_server_that_waits_in_paid_is_not_refused_by_this_way(self):
+		order = self.make_order("tsth-new1", items=((RENTAL, 3),))
+		self.pay(order)
+
+		self.assertFalse(
+			handover.mark(order, "refused", "x")
+		)  # as before: only an order that was handed over
+
+	def test_a_later_payment_that_was_planned_after_the_check_stops_the_refusal_and_nothing_is_changed(self):
+		a, _b, _c = self.three()
+		frappe.db.commit()
+		with (
+			patch.object(
+				plan, "has_later", lambda order: False
+			),  # the check of `mark` saw none: it came after
+			self.assertRaises(frappe.ValidationError),
+		):
+			handover.mark(a, "refused", "x")
+
+		self.assertEqual(self.hosting_state(a), "paid")  # the transaction was rolled back
+		self.assertEqual(self.tail(), _c)
+
+	def test_a_refusal_of_the_host_without_a_reason_is_held_with_the_default_reason_and_the_guide_says_what_to_do(
+		self,
+	):
+		a, _b, _c = self.three()
+		self.assertEqual(handover.handover(a), "handed_over")
+
+		self.assertTrue(handover.apply_result(a, "refused", 0))
+
+		self.assertEqual(frappe.db.get_value("Sales Order", a, cart.NOTE), "refused_mid_chain")
+		self.assertEqual(self.hosting_state(a), "failed")
+		from fossdoc_shop.hosting import package
+
+		guide = dict(package.RESULT_GUIDE)["refused"]
+		self.assertIn("held as failed", guide)
+		self.assertIn("host_refused", guide)
+		self.assertIn("Hand over again", guide)

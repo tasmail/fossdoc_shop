@@ -75,7 +75,10 @@ RESULT_GUIDE = (
 			"record that points elsewhere, a name that belongs to another tenant): the customer is then asked to "
 			"choose another address. When the reason is one of our inputs (a licence or init "
 			"file that is missing or rejected, a licence that another tenant uses), fix it and start the same run "
-			"again: do not mark anything."
+			"again: do not mark anything. A payment (update-licence) that LATER payments of the same server were planned on "
+			"cannot be given up by a refusal of the host: it is held as failed (note host_refused), the later ones wait "
+			"for it (waits_for_earlier). Fix the cause and press 'Hand over again' on the EARLIER one; or refuse from the "
+			"end of the chain (the last payment first, a payment that waits can be refused too)."
 		),
 	),
 	(

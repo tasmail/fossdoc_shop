@@ -252,6 +252,22 @@ def keep(order: str, plan: Plan) -> None:
 	)
 
 
+def tail_is_later(order: str) -> bool:
+	"""True when the tail of the chain of the server (read with the lock of its row, so it is the latest committed state) is ANOTHER
+	order that was planned after this one: the re-check of a refusal, after the lock. By the primary key only."""
+	row = frappe.db.get_value("Sales Order", order, [cart.SUBDOMAIN, cart.PAID_AT], as_dict=True)
+	if not row or not row[cart.SUBDOMAIN]:
+		return False
+	tail = read_tail(row[cart.SUBDOMAIN])
+	return bool(
+		tail.get("plan_order")
+		and tail.plan_order != order
+		and tail.get("plan_paid_at")
+		and row[cart.PAID_AT]
+		and tail.plan_paid_at > row[cart.PAID_AT]
+	)
+
+
 def has_later(order: str) -> bool:
 	"""True when another order of the server that kept a plan and is not given up comes AFTER this one in the chain (a later
 	moment of payment): it was planned from this one, so this one cannot be given up before it. A plain read: the plans are
