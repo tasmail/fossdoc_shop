@@ -26,6 +26,13 @@ NAMELOST_MARK = (
 )
 HOSTING_MARK = "fossdoc-hosting"  # in the letter of a payment since it knows the order of a rented server
 HRYVNIA_MARK = "fossdoc-i18n"  # in the letters since they are translated (they replace the earlier ones once)
+LATEFEE_MARK = "fossdoc-latefee"  # in the letter of a payment since it names the terms of the site (`add_agreement_paragraph`)
+AGREEMENT = (
+	f'{{# {LATEFEE_MARK} #}}<p style="margin:0 0 18px;font-size:13px">'
+	'{{ _("Купуючи на сайті, Покупець автоматично погоджується з цими умовами.") }} '
+	'<a href="{{ terms_url() }}">{{ _("Умови") }}</a></p>'
+)
+SIGNATURE = '<p style="margin:0">{{ _("З повагою,") }}'  # where the paragraph goes: before the signature of the letter
 
 
 def read(name: str) -> str:
@@ -189,6 +196,94 @@ def ensure_licence_updated_mail(overwrite: bool = False):
 		doc.insert(ignore_permissions=True)
 
 
+def ensure_late_fee_item():
+	"""The item of the fee of a late payment (hosting/reminders.py): a service, not stock, no price, not on the site. Its code is
+	a neutral FD-SRV- line, so the plan and the licence of a rented server do not see it. Made once; idempotent."""
+	from fossdoc_shop.hosting import cart
+
+	if frappe.db.exists("Item", cart.LATE_FEE_ITEM):
+		return
+	group = frappe.db.get_value("Item", cart.RENTAL_ITEM, "item_group") or frappe.db.get_value(
+		"Item Group", {"is_group": 0}, "name"
+	)
+	frappe.get_doc(
+		{
+			"doctype": "Item",
+			"item_code": cart.LATE_FEE_ITEM,
+			"item_name": cart.LATE_FEE_NAME,
+			"item_group": group,
+			"stock_uom": "Nos",
+			"is_stock_item": 0,
+			"is_sales_item": 1,
+			"is_purchase_item": 0,
+		}
+	).insert(ignore_permissions=True)
+
+
+def ensure_reminder_mails(overwrite: bool = False):
+	"""The two letters of the payment reminders (sent by hosting/reminders.py to the e-mail that the order froze; the event is
+	Custom and they have no recipient). The managers edit the texts in the desk; a migration keeps their copy."""
+	from fossdoc_shop.hosting.reminders import FINAL_NOTIFICATION, REMINDER_NOTIFICATION
+
+	for name, template in (
+		(REMINDER_NOTIFICATION, "payment_reminder_mail.html"),
+		(FINAL_NOTIFICATION, "payment_final_mail.html"),
+	):
+		values = {
+			"subject": '{{ _("' + name + '") }}',
+			"document_type": "Sales Order",
+			"event": "Custom",
+			"channel": "Email",
+			"enabled": 1,
+			"message_type": "HTML",
+			"message": read(template),
+			"attach_print": 0,
+		}
+		doc = _save("Notification", name, values, overwrite)
+		if doc:
+			doc.insert(ignore_permissions=True)
+
+
+def add_agreement_paragraph():
+	"""The paragraph "by buying on the site the Buyer agrees to these terms" in the payment letter of every order. Only while the
+	payment reminders are on (the terms are then in force), and by a targeted insert: the letter, the letter head, the print format,
+	`enabled` and the other texts stay what the managers made them. The old text of the letter is kept as a Comment of the
+	Notification. A letter that has the mark is left alone."""
+	from fossdoc_shop.hosting import store
+
+	if not store.settings()["reminders"] or not frappe.db.exists("Notification", PAYMENT_NOTIFICATION):
+		return
+	message = frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message") or ""
+	if LATEFEE_MARK in message:
+		return
+	insert_agreement(message)
+
+
+def insert_agreement(message: str) -> None:
+	"""Put the paragraph into the payment letter `message` (the text now in the Notification), keeping the old text as a Comment."""
+	if SIGNATURE in message:
+		changed, note = message.replace(SIGNATURE, AGREEMENT + SIGNATURE, 1), "before the signature"
+	elif "</div>" in message:  # a letter that a manager rewrote: before its last closing tag
+		head, _closing, tail = message.rpartition("</div>")
+		changed, note = (
+			head + AGREEMENT + "</div>" + tail,
+			"before the last closing tag (the signature was not found)",
+		)
+	else:
+		changed, note = message + AGREEMENT, "at the end (the letter has no closing tag)"
+	frappe.get_doc(
+		{
+			"doctype": "Comment",
+			"comment_type": "Info",
+			"reference_doctype": "Notification",
+			"reference_name": PAYMENT_NOTIFICATION,
+			"content": f"The paragraph of the terms was added {note}. The text of the letter before it:"
+			f"<pre>{frappe.utils.escape_html(message)}</pre>",
+		}
+	).insert(ignore_permissions=True)
+	frappe.db.set_value("Notification", PAYMENT_NOTIFICATION, "message", changed)
+
+
 PORTAL_ROUTE = "/my-servers"
 PORTAL_TITLE = "Мої сервери"
 PORTAL_ROLE = "Customer"  # a logged-in customer of the portal; a guest does not have it
@@ -231,5 +326,11 @@ def set_portal_menu_enabled(enabled: bool) -> None:
 def refresh_templates():
 	"""Replace the letter, the offer and the letter head with the texts of the app (`bench execute`)."""
 	ensure_calculation_mail(overwrite=True)
+	# the paragraph of the terms that the switch of the reminders put into the payment letter stays; the two letters of the
+	# reminders are not touched (the managers' texts of them stay)
+	message = frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message") or ""
+	had_agreement = LATEFEE_MARK in message
 	ensure_payment_mail(overwrite=True)
+	if had_agreement:
+		insert_agreement(frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message") or "")
 	ensure_licence_updated_mail(overwrite=True)

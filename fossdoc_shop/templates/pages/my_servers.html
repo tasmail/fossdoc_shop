@@ -78,6 +78,7 @@
 <script>
 	(function () {
 		var cartUrl = {{ cart_url|tojson }};
+		var ordersUrl = {{ orders_url|tojson }};
 		var rentalItem = {{ rental_item|tojson }};
 		var error = document.getElementById("my-servers-error");
 		function fail(r) {
@@ -93,6 +94,7 @@
 				args: { subdomain: name, kind: kind, seats: seats },
 				callback: function (r) {
 					var answer = r.message || {};
+					if (answer.order) { window.location.href = ordersUrl + "/" + encodeURIComponent(answer.order); return; }
 					if (answer.cart) { window.location.href = cartUrl; return; }
 					if (retry || !answer.line) { fail({}); return; }
 					// the server says which rental line the cart must hold; the page puts it there and asks again

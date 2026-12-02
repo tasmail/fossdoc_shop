@@ -104,6 +104,8 @@ def make_payment_request(**args):
 	order = frappe.get_doc(args["dt"], args["dn"])
 	if not has_website_permission(order, "read", frappe.session.user):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	if args["dt"] == "Sales Order" and order.get("status") in payment_state.UNPAYABLE:
+		frappe.throw(_("Це замовлення закрите, його оплатити не можна."), frappe.ValidationError)
 	if args["dt"] == "Sales Order" and not order.get("hosting_state"):
 		# a payment of a server is not started while another payment of the same server is paid and not finished
 		from fossdoc_shop.hosting import servers

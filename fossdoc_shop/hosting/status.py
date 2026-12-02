@@ -174,6 +174,9 @@ def item_title(row) -> str:
 	code = row.get("item_code") or ""
 	if not code.startswith("FD-"):
 		return code
+	if code == cart.LATE_FEE_ITEM:
+		# the fee of a late payment is a line the customer reads in his language
+		return _(row.get("item_name") or code)
 	name = (row.get("item_name") or "").strip()
 	if name and name != code:
 		return name

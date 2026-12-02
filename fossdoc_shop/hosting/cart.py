@@ -18,6 +18,8 @@ from frappe.utils import now_datetime
 from fossdoc_shop.hosting import store, validate
 
 RENTAL_ITEM = "FD-RENT-SEAT"  # the item of the cloud rental (the calculator sells it as qty = seats)
+LATE_FEE_ITEM = "FD-SRV-LATEFEE"  # the fee of a late payment (a neutral FD-SRV- line: the plan and the licence do not see it)
+LATE_FEE_NAME = "Надбавка за прострочену оплату"
 CART_ORDER_TYPE = "Shopping Cart"  # the order type that Webshop gives to the Quotation and the Sales Order
 
 SUBDOMAIN = "hosting_subdomain"
@@ -64,6 +66,8 @@ RUN_AT = "hosting_run_at"  # when the dispatch was claimed: the 30 minutes of th
 POLL_AT = "hosting_poll_at"  # when the poll job looks at the run (or tries to delete it) next
 DISPATCHES = "hosting_dispatches"  # how many times the order was sent to the host
 DELETE_ATTEMPTS = "hosting_delete_attempts"
+REMIND_COUNT = "hosting_remind_count"  # the payment reminders sent for this order (hosting/reminders.py); 1 is the first, never with a fee
+REMIND_AT = "hosting_remind_at"  # when the last reminder was made, UTC (the clock of the job)
 RUN_STATES = (
 	"dispatching",  # the claim is made, the call is going out
 	"searching",  # sent, the run is not known yet: the poll job finds it by its name
@@ -93,6 +97,8 @@ CONTROL_FIELDS = (
 	POLL_AT,
 	DISPATCHES,
 	DELETE_ATTEMPTS,
+	REMIND_COUNT,
+	REMIND_AT,
 )
 
 
@@ -307,6 +313,22 @@ def ensure_fields():
 			"read_only": 1,
 			"no_copy": 1,
 		},
+		{
+			"fieldname": REMIND_COUNT,
+			"fieldtype": "Int",
+			"label": "Payment reminders sent",
+			"insert_after": DELETE_ATTEMPTS,
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": REMIND_AT,
+			"fieldtype": "Datetime",
+			"label": "Last payment reminder at (UTC)",
+			"insert_after": REMIND_COUNT,
+			"read_only": 1,
+			"no_copy": 1,
+		},
 	]
 	create_custom_fields({"Quotation": fields, "Sales Order": [*fields, *control]})
 
@@ -512,11 +534,14 @@ def freeze(doc):
 def keep_control_fields(doc):
 	"""The fields that the app moves by itself keep the stored value: the document in hand may be older than the
 	last database update, and writing it back would undo a hand-over step (or send a mail twice)."""
-	if not frappe.get_meta(doc.doctype).has_field(INSTANCE):
+	meta = frappe.get_meta(doc.doctype)
+	if not meta.has_field(INSTANCE):
 		return
-	stored = frappe.db.get_value("Sales Order", doc.name, list(CONTROL_FIELDS), as_dict=True)
+	# only the fields that exist: between a code update and the migration a newer field has no column yet
+	fields = [field for field in CONTROL_FIELDS if meta.has_field(field)]
+	stored = frappe.db.get_value("Sales Order", doc.name, fields, as_dict=True)
 	if stored:
-		for field in CONTROL_FIELDS:
+		for field in fields:
 			doc.set(field, stored[field])
 
 
@@ -592,6 +617,12 @@ def check_topup_order(doc, user: str):
 	)
 	if problem:
 		frappe.throw(servers.problem_text(problem), frappe.ValidationError)
+	if doc.get(KIND) == plan.RENEW and servers.open_renewal(subdomain):
+		# one open renewal per server (the payment reminders make it): a cart that waited since before is not a second one
+		frappe.throw(
+			_("Для цього сервера вже є замовлення на продовження. Знайдіть його в розділі «Мої сервери»."),
+			frappe.ValidationError,
+		)
 	email = doc.get(ADMIN_EMAIL) or user
 	if not validate.admin_email_valid(email):
 		frappe.throw(_("Оберіть адресу сервера перед оформленням замовлення."), frappe.ValidationError)

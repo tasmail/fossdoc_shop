@@ -240,3 +240,25 @@ QR коди,QR codes
 Максимальна кількість місць на сервері: {0}.,The most seats of a server: {0}.
 "Спочатку продовжіть оплату: додати місця можна, коли сервер оплачено.",Renew the payment first: seats can be added while the server is paid.
 Попередня оплата цього сервера ще не завершена.,The earlier payment of this server is not finished yet.
+Надбавка за прострочену оплату,Late payment fee
+Для цього сервера вже є замовлення на продовження. Знайдіть його в розділі «Мої сервери».,This server already has a renewal order. Find it in the section «My servers».
+"Це замовлення закрите, його оплатити не можна.",This order is closed and cannot be paid.
+Нагадування про оплату сервера FossDoc,Reminder to pay for your FossDoc server
+Остаточне попередження: сервер FossDoc буде видалено,Final warning: your FossDoc server will be deleted
+Нагадування про оплату сервера,Reminder to pay for the server
+Оплачений період сервера закінчився,The paid period of the server has ended
+Сервер оплачено до,The server is paid until
+"Щоб продовжити роботу сервера, оплатіть замовлення на продовження на місяць.","To keep the server running, pay the order for one more month."
+До сплати,To pay
+Після дати «Оплачено до» до замовлення додається 200 грн за несвоєчасну оплату.,"After the date «Paid until», 200 UAH for late payment is added to the order."
+Додано до замовлення,Added to the order
+Перейти до оплати,Go to payment
+Остаточне попередження,Final warning
+Сервер буде видалено,The server will be deleted on
+Усі дані на ньому будуть видалені безповоротно.,All its data will be deleted irrevocably.
+"Будь ласка, експортуйте свої дані до цієї дати.",Please export your data before that date.
+"Щоб зберегти сервер, оплатіть замовлення на продовження на місяць.","To keep the server, pay the order for one more month."
+плата за несвоєчасну оплату,late payment fee
+"Купуючи на сайті, Покупець автоматично погоджується з цими умовами.","By buying on the site, the Buyer automatically agrees to these conditions."
+Умови,Terms
+Це замовлення більше не діє. Актуальну оплату дивіться в розділі,This order is no longer valid. See the current payment in the section

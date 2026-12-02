@@ -1,0 +1,26 @@
+{# fossdoc_shop: the reminder to pay the renewal order of a rented server (hosting/reminders.py gives `info`) #}
+{% set b = brand() %}
+<div style="font-family:Arial,Helvetica,sans-serif;color:{{ b.text }};max-width:640px;margin:0 auto">
+	<div style="background:{{ b.primary }};color:#fff;padding:18px 24px;font-size:20px;font-weight:bold">{{ b.brand }}</div>
+	<div style="padding:24px;border:1px solid #eee;border-top:0">
+		<p style="margin:0 0 12px;font-size:16px"><b>{{ _("Нагадування про оплату сервера") }}: <a href="{{ info.address|e }}">{{ info.address|e }}</a></b></p>
+		{% if info.overdue %}
+		<p style="margin:0 0 12px">{{ _("Оплачений період сервера закінчився") }}: <b>{{ frappe.utils.formatdate(info.paid_until, "dd.MM.yyyy") }}</b>.</p>
+		{% else %}
+		<p style="margin:0 0 12px">{{ _("Сервер оплачено до") }}: <b>{{ frappe.utils.formatdate(info.paid_until, "dd.MM.yyyy") }}</b>.</p>
+		{% endif %}
+		<p style="margin:0 0 12px">{{ _("Щоб продовжити роботу сервера, оплатіть замовлення на продовження на місяць.") }}</p>
+		<p style="margin:0 0 12px">{{ _("До сплати") }}: <b>{{ money(info.amount) }}</b></p>
+		{% if info.fee_total %}
+		<p style="margin:0 0 12px">{{ _("Після дати «Оплачено до» до замовлення додається 200 грн за несвоєчасну оплату.") }} {{ _("Додано до замовлення") }}: <b>{{ money(info.fee_total) }}</b>.</p>
+		{% endif %}
+		<p style="margin:24px 0;text-align:center">
+			<a href="{{ info.order_url|e }}" style="background:{{ b.primary }};color:#fff;text-decoration:none;padding:12px 24px;border-radius:6px;display:inline-block;margin:0 4px">{{ _("Перейти до оплати") }}</a>
+		</p>
+		<p style="margin:0">{{ _("З повагою,") }}<br>{{ b.legal_name }}</p>
+	</div>
+	<div style="background:{{ b.footer }};color:#ddd;padding:14px 24px;font-size:12px">
+		<a href="{{ b.site }}" style="color:#fff;text-decoration:none">{{ b.company }}</a><br>
+		<span style="display:block;margin-top:6px">{{ b.address }} · {{ b.email }} · {{ b.phone }}</span>
+	</div>
+</div>

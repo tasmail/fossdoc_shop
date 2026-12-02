@@ -101,6 +101,8 @@
 					{% include "fossdoc_shop/templates/payment_links.html" %}
 					{% elif enabled_checkout and pay_state %}
 					{% include "fossdoc_shop/templates/payment_notice.html" %}
+					{% elif order_closed %}
+					<span class="text-muted" id="order-closed">{{ _("Це замовлення більше не діє. Актуальну оплату дивіться в розділі") }} <a href="/my-servers">{{ _("Мої сервери") }}</a>.</span>
 					{% elif is_paid %}
 					<span class="indicator-pill green" id="order-paid">{{ _("Paid") }}</span>
 					{% endif %}
