@@ -11,6 +11,13 @@ SETTINGS = "FossDoc Shop Settings"
 COLOR_FIELDS = ("primary", "tint", "line", "text", "muted", "footer")
 
 
+def terms_url() -> str:
+	"""The terms page of the site in the language of the letter (the other languages live under a prefix: /ru/terms, /en/terms)."""
+	site = (frappe.get_cached_doc(SETTINGS).site_url or "").rstrip("/")
+	prefix = {"ru": "/ru", "en": "/en"}.get(frappe.local.lang, "")
+	return f"{site}{prefix}/terms"
+
+
 def brand() -> dict:
 	"""Colours and requisites for the templates (the Jinja method `brand`).
 

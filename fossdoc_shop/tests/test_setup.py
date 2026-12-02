@@ -299,14 +299,45 @@ class TestPaymentRemindersSetup(FrappeTestCase):
 		self.assertIn("https://shop.test.example/terms", rendered)
 		self.assertIn("автоматично погоджується", rendered)
 
-	def test_the_new_template_has_the_same_paragraph_so_a_new_site_needs_no_insert(self):
-		self.assertIn(AGREEMENT, read("payment_mail.html"))
-		frappe.db.set_value("Notification", PAYMENT_NOTIFICATION, "message", read("payment_mail.html"))
+	def test_the_shipped_template_never_carries_the_paragraph_so_only_the_switch_puts_it_in(self):
+		self.assertNotIn(LATEFEE_MARK, read("payment_mail.html"))
+		frappe.db.set_single_value("Hosting Settings", "payment_reminders_enabled", 0)
+		frappe.clear_cache(doctype="Hosting Settings")
+
+		refresh_templates()  # the texts of the app, the switch is off
+		ensure_payment_mail(overwrite=True)
+
+		self.assertNotIn(LATEFEE_MARK, self.message())
+		self.assertEqual(self.message(), read("payment_mail.html"))
+
+	def test_putting_the_texts_back_keeps_the_paragraph_once_and_leaves_the_two_reminder_letters_alone(self):
+		from fossdoc_shop.hosting.reminders import FINAL_NOTIFICATION
+
+		ensure_reminder_mails()
+		add_agreement_paragraph()
+		frappe.db.set_value("Notification", FINAL_NOTIFICATION, "message", "edited by a manager")
+
+		refresh_templates()
+		refresh_templates()
+
+		self.assertEqual(self.message().count(LATEFEE_MARK), 1)
+		self.assertIn(AGREEMENT + SIGNATURE, self.message())
+		self.assertEqual(
+			frappe.db.get_value("Notification", FINAL_NOTIFICATION, "message"), "edited by a manager"
+		)
+
+	def test_the_link_of_the_paragraph_goes_to_the_terms_page_of_the_language_of_the_letter(self):
+		from fossdoc_shop.branding import terms_url
 
 		add_agreement_paragraph()
-
-		self.assertEqual(self.message(), read("payment_mail.html"))
-		self.assertFalse(frappe.db.exists("Comment", {"reference_name": PAYMENT_NOTIFICATION}))
+		for lang, path in (("uk", "/terms"), ("ru", "/ru/terms"), ("en", "/en/terms")):
+			with self.subTest(lang=lang):
+				use_language(self, lang)
+				self.assertEqual(terms_url(), "https://shop.test.example" + path)
+				rendered = frappe.render_template(
+					self.message(), {"doc": frappe._dict(reference_doctype="Payment Request")}
+				)
+				self.assertIn(f'href="https://shop.test.example{path}"', rendered)
 
 	def test_nothing_is_added_while_the_reminders_are_off(self):
 		frappe.db.set_single_value("Hosting Settings", "payment_reminders_enabled", 0)
@@ -398,5 +429,9 @@ class TestPaymentRemindersSetup(FrappeTestCase):
 			)
 			self.assertEqual((row.document_type, row.event, row.enabled), ("Sales Order", "Custom", 1))
 			self.assertFalse(frappe.get_all("Notification Recipient", filters={"parent": name}))
-		refresh_templates()
+		refresh_templates()  # the managers' texts of these two letters are not touched
+		self.assertEqual(
+			frappe.db.get_value("Notification", FINAL_NOTIFICATION, "message"), "edited by a manager"
+		)
+		ensure_reminder_mails(overwrite=True)  # only on purpose
 		self.assertIn("fossdoc_shop", frappe.db.get_value("Notification", FINAL_NOTIFICATION, "message"))

@@ -10,9 +10,9 @@
 		<p style="margin:0 0 12px">{{ _("Сервер оплачено до") }}: <b>{{ frappe.utils.formatdate(info.paid_until, "dd.MM.yyyy") }}</b>.</p>
 		{% endif %}
 		<p style="margin:0 0 12px">{{ _("Щоб продовжити роботу сервера, оплатіть замовлення на продовження на місяць.") }}</p>
-		<p style="margin:0 0 12px">{{ _("До сплати") }}: <b>{{ info.currency }} {{ "%.2f"|format(info.amount or 0) }}</b></p>
+		<p style="margin:0 0 12px">{{ _("До сплати") }}: <b>{{ money(info.amount) }}</b></p>
 		{% if info.fee_total %}
-		<p style="margin:0 0 12px">{{ _("Після дати «Оплачено до» до замовлення додається 200 грн за несвоєчасну оплату.") }} {{ _("Додано до замовлення") }}: <b>{{ info.currency }} {{ "%.2f"|format(info.fee_total) }}</b>.</p>
+		<p style="margin:0 0 12px">{{ _("Після дати «Оплачено до» до замовлення додається 200 грн за несвоєчасну оплату.") }} {{ _("Додано до замовлення") }}: <b>{{ money(info.fee_total) }}</b>.</p>
 		{% endif %}
 		<p style="margin:24px 0;text-align:center">
 			<a href="{{ info.order_url|e }}" style="background:{{ b.primary }};color:#fff;text-decoration:none;padding:12px 24px;border-radius:6px;display:inline-block;margin:0 4px">{{ _("Перейти до оплати") }}</a>

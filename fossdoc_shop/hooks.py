@@ -13,6 +13,7 @@ jinja = {
 		"fossdoc_shop.calculation.describe",
 		"fossdoc_shop.calculation.money",
 		"fossdoc_shop.branding.brand",
+		"fossdoc_shop.branding.terms_url",
 		"fossdoc_shop.licensing.license_info",
 		"fossdoc_shop.downloads.download_links",
 		"fossdoc_shop.payment.payment_order",

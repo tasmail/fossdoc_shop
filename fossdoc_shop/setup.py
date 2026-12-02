@@ -30,7 +30,7 @@ LATEFEE_MARK = "fossdoc-latefee"  # in the letter of a payment since it names th
 AGREEMENT = (
 	f'{{# {LATEFEE_MARK} #}}<p style="margin:0 0 18px;font-size:13px">'
 	'{{ _("Купуючи на сайті, Покупець автоматично погоджується з цими умовами.") }} '
-	'<a href="{{ brand().site }}/terms">{{ _("Умови") }}</a></p>'
+	'<a href="{{ terms_url() }}">{{ _("Умови") }}</a></p>'
 )
 SIGNATURE = '<p style="margin:0">{{ _("З повагою,") }}'  # where the paragraph goes: before the signature of the letter
 
@@ -256,6 +256,11 @@ def add_agreement_paragraph():
 	message = frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message") or ""
 	if LATEFEE_MARK in message:
 		return
+	insert_agreement(message)
+
+
+def insert_agreement(message: str) -> None:
+	"""Put the paragraph into the payment letter `message` (the text now in the Notification), keeping the old text as a Comment."""
 	if SIGNATURE in message:
 		changed, note = message.replace(SIGNATURE, AGREEMENT + SIGNATURE, 1), "before the signature"
 	elif "</div>" in message:  # a letter that a manager rewrote: before its last closing tag
@@ -321,6 +326,11 @@ def set_portal_menu_enabled(enabled: bool) -> None:
 def refresh_templates():
 	"""Replace the letter, the offer and the letter head with the texts of the app (`bench execute`)."""
 	ensure_calculation_mail(overwrite=True)
+	# the paragraph of the terms that the switch of the reminders put into the payment letter stays; the two letters of the
+	# reminders are not touched (the managers' texts of them stay)
+	message = frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message") or ""
+	had_agreement = LATEFEE_MARK in message
 	ensure_payment_mail(overwrite=True)
+	if had_agreement:
+		insert_agreement(frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message") or "")
 	ensure_licence_updated_mail(overwrite=True)
-	ensure_reminder_mails(overwrite=True)

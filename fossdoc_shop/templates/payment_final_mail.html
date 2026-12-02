@@ -4,12 +4,12 @@
 	<div style="background:{{ b.primary }};color:#fff;padding:18px 24px;font-size:20px;font-weight:bold">{{ b.brand }}</div>
 	<div style="padding:24px;border:1px solid #eee;border-top:0">
 		<p style="margin:0 0 12px;font-size:16px"><b>{{ _("Остаточне попередження") }}: <a href="{{ info.address|e }}">{{ info.address|e }}</a></b></p>
-		<p style="margin:0 0 12px">{{ _("Сервер буде видалено") }} <b>{{ frappe.utils.formatdate(info.deletion, "dd.MM.yyyy") }}</b>. {{ _("Усі дані на ньому буде видалено безповоротно.") }}</p>
+		<p style="margin:0 0 12px">{{ _("Сервер буде видалено") }} <b>{{ frappe.utils.formatdate(info.deletion, "dd.MM.yyyy") }}</b>. {{ _("Усі дані на ньому будуть видалені безповоротно.") }}</p>
 		<p style="margin:0 0 12px">{{ _("Будь ласка, експортуйте свої дані до цієї дати.") }}</p>
 		<p style="margin:0 0 12px">{{ _("Щоб зберегти сервер, оплатіть замовлення на продовження на місяць.") }} {{ _("Оплачений період сервера закінчився") }}: <b>{{ frappe.utils.formatdate(info.paid_until, "dd.MM.yyyy") }}</b>.</p>
-		<p style="margin:0 0 12px">{{ _("До сплати") }}: <b>{{ info.currency }} {{ "%.2f"|format(info.amount or 0) }}</b></p>
+		<p style="margin:0 0 12px">{{ _("До сплати") }}: <b>{{ money(info.amount) }}</b></p>
 		{% if info.fee_total %}
-		<p style="margin:0 0 12px">{{ _("Додано до замовлення") }}: <b>{{ info.currency }} {{ "%.2f"|format(info.fee_total) }}</b> ({{ _("плата за несвоєчасну оплату") }}).</p>
+		<p style="margin:0 0 12px">{{ _("Додано до замовлення") }}: <b>{{ money(info.fee_total) }}</b> ({{ _("плата за несвоєчасну оплату") }}).</p>
 		{% endif %}
 		<p style="margin:24px 0;text-align:center">
 			<a href="{{ info.order_url|e }}" style="background:{{ b.primary }};color:#fff;text-decoration:none;padding:12px 24px;border-radius:6px;display:inline-block;margin:0 4px">{{ _("Перейти до оплати") }}</a>

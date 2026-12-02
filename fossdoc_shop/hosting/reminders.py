@@ -142,7 +142,7 @@ def run(as_of=None, only=None, mail_to=None, dry=False) -> dict:
 	"""The daily job (`as_of`, `only`, `mail_to` are for a test: see the head of the module). `dry` writes and sends nothing and
 	lists what would be done, also while the switch is off. Returns the report."""
 	test = bool(as_of or only or mail_to)
-	if test and not (only and mail_to):
+	if test and not dry and not (only and mail_to):
 		raise ValueError("a test run names one server (only) and one address (mail_to)")
 	config = store.settings()
 	if not config["enabled"]:
@@ -151,7 +151,16 @@ def run(as_of=None, only=None, mail_to=None, dry=False) -> dict:
 		return {
 			"skipped": "off"
 		}  # the switch gates the daily run; a dry run and a named test run are not gated
-	report = {"visited": 0, "orders": 0, "letters": 0, "fees": 0, "fee_errors": 0, "errors": 0, "plan": []}
+	report = {
+		"visited": 0,
+		"orders": 0,
+		"letters": 0,
+		"fees": 0,
+		"fee_errors": 0,
+		"errors": 0,
+		"skipped": 0,
+		"plan": [],
+	}
 	at = clock(as_of)
 	today = plan.local(at).date()
 	for batch in candidates(only):
@@ -159,11 +168,11 @@ def run(as_of=None, only=None, mail_to=None, dry=False) -> dict:
 			report["visited"] += 1
 			try:
 				step(server, at, today, mail_to, dry, report)  # commits itself, inside its innermost lock
-			except Exception as error:  # noqa: BLE001 - one broken server does not stop the rest
+			except Exception:  # noqa: BLE001 - one broken server does not stop the rest
 				frappe.db.rollback()
 				report["errors"] += 1
 				frappe.log_error(
-					title="Payment reminder failed", message=f"{server.name}: {type(error).__name__}"
+					title="Payment reminder failed", message=f"{server.name}\n{traceback.format_exc()}"
 				)
 				frappe.db.commit()
 	return report
@@ -173,11 +182,13 @@ def step(server, at: datetime, today: date, mail_to: str | None, dry: bool, repo
 	"""One server: the order, the fee and the letter of today, if it is the day. Everything is read inside the locks."""
 	with handover.order_lock("remind:" + server.name, LOCK_SECONDS) as got:
 		if not got:
+			report["skipped"] += 1
 			return
 		name = servers.open_renewal(server.name)  # only to know which order to lock
 		with payment_state.document_lock("Sales Order", name) if name else nullcontext(True) as paying:
 			if not paying:
-				return  # a press of Pay is at work: the next run
+				report["skipped"] += 1  # a press of Pay is at work: the next run
+				return
 			frappe.db.commit()  # a fresh snapshot AFTER both locks, as overrides.make_payment_request
 			row = servers.owned(server.name, server.account)
 			if not row or servers.base_state(row) not in servers.ACCEPTS:
@@ -199,6 +210,7 @@ def step(server, at: datetime, today: date, mail_to: str | None, dry: bool, repo
 			if not order:
 				order = create_renewal(row, at)
 				if not order:
+					frappe.db.commit()  # the stale closes and the log are written: commit before the locks go
 					return
 				report["orders"] += 1
 			n = count + 1
@@ -223,8 +235,13 @@ def close_stale_renewals(subdomain: str) -> None:
 	from erpnext.selling.doctype.sales_order.sales_order import update_status
 
 	for name in servers.unpaid_renewals(subdomain)[1]:
-		if not payment_state.state_of("Sales Order", name):
-			update_status("Closed", name)
+		with payment_state.document_lock("Sales Order", name, LOCK_SECONDS) as got:
+			if not got:
+				continue  # a press of Pay is at work on it: the next run
+			frappe.db.commit()  # a fresh snapshot after the lock, as the Pay button does
+			if not payment_state.state_of("Sales Order", name):
+				update_status("Closed", name)
+				frappe.db.commit()  # before the lock is released
 
 
 def create_renewal(row, at: datetime) -> str | None:

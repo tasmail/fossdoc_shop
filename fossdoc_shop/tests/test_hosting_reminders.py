@@ -4,8 +4,9 @@ from each other. The days are shifted with `as_of` (the real clock is never touc
 """
 
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 import frappe
@@ -90,7 +91,7 @@ class ReminderCase(TopupCase):
 		)  # `creation` of an order is the clock of the system zone
 		seed_settings()
 		ensure_late_fee_item()
-		ensure_reminder_mails()
+		ensure_reminder_mails(overwrite=True)  # the texts of the app, not what an earlier test run left
 		self.configure(payment_reminders_enabled=1)
 		self.sent = []
 		for patcher in (
@@ -282,7 +283,10 @@ class TestTheFee(ReminderCase):
 		self.assertEqual(self.to_pay(order), 500)
 		self.assertEqual(frappe.db.get_value("Sales Order", order, "grand_total"), 500)
 		self.assertIn("200", self.sent[-1]["message"])  # the letter names the fee, read from the saved order
-		self.assertIn("UAH 200.00", self.sent[-1]["message"])
+		self.assertIn(
+			"200\u00a0грн", self.sent[-1]["message"]
+		)  # money as the other letters of the shop print it
+		self.assertNotIn("UAH", self.sent[-1]["message"])
 
 	def test_the_fee_does_not_touch_the_plan_the_licence_or_the_state_of_the_order(self):
 		from fossdoc_shop import licensing
@@ -570,6 +574,85 @@ class TestTheSwitchAndTheTestArguments(ReminderCase):
 		self.assertGreaterEqual(dry["visited"], 1)
 		self.assertEqual((self.sent, self.open_order()), ([], None))  # a dry run writes and sends nothing
 		self.assertEqual(self.go("2027-01-23")["letters"], 1)  # a named test run is not gated
+
+	def test_a_dry_run_of_one_server_needs_no_address_and_writes_nothing(self):
+		self.server_paid_until("2027-01-30")
+
+		report = reminders.run(as_of="2027-01-23", only="tsth-acme", dry=True)
+
+		self.assertEqual(report["plan"], [("tsth-acme", "regular", False, 1)])
+		self.assertEqual((self.sent, self.open_order(), report["letters"]), ([], None, 0))
+
+	def test_a_server_that_is_busy_is_counted_as_skipped_and_a_failure_is_logged_with_its_traceback(self):
+		self.server_paid_until("2027-01-30")
+		self.go("2027-01-23")
+		with patch.object(payment_state, "document_lock", lambda *a, **kw: nullcontext(False)):
+			self.assertEqual(self.go("2027-01-26")["skipped"], 1)  # a press of Pay holds the order
+		with patch.object(reminders, "next_letter", side_effect=RuntimeError("boom")):
+			report = self.go("2027-01-26")
+
+		self.assertEqual((report["errors"], report["skipped"]), (1, 0))
+		log = frappe.get_all("Error Log", filters={"error": ["like", "%tsth-acme%boom%"]}, pluck="name")
+		self.assertTrue(log)
+		self.assertIn("Traceback", frappe.db.get_value("Error Log", log[0], "error"))
+
+	def test_a_renewal_that_cannot_be_made_still_commits_what_was_written(self):
+		self.server_paid_until("2027-01-30")
+		self.go("2027-01-23")
+		old = self.open_order()
+		frappe.db.set_value("Sales Order", old, "creation", state.utcnow() - timedelta(days=3))
+		seats = self.topup("tsth-acme", kind="seats", seats=2, **UAH)
+		frappe.db.set_value(
+			"Sales Order", seats, {"hosting_state": "done", cart.PAID_AT: state.utcnow() - timedelta(days=1)}
+		)
+		frappe.db.commit()
+		with patch.object(servers, "price", lambda: (None, None)):
+			report = self.go("2027-01-26")
+		frappe.db.rollback()  # what was not committed inside the locks is gone now
+
+		self.assertEqual((report["orders"], report["letters"], report["errors"]), (0, 0, 0))
+		self.assertEqual(frappe.db.get_value("Sales Order", old, "status"), "Closed")
+		self.assertTrue(frappe.db.exists("Error Log", {"error": ["like", "%does not fit the order%"]}))
+
+	def test_a_stale_order_is_closed_under_its_own_payment_lock(self):
+		self.server_paid_until("2027-01-30")
+		self.go("2027-01-23")
+		old = self.open_order()
+		frappe.db.set_value("Sales Order", old, "creation", state.utcnow() - timedelta(days=3))
+		seats = self.topup("tsth-acme", kind="seats", seats=2, **UAH)
+		frappe.db.set_value(
+			"Sales Order", seats, {"hosting_state": "done", cart.PAID_AT: state.utcnow() - timedelta(days=1)}
+		)
+		frappe.db.commit()
+		asked = []
+		real = payment_state.document_lock
+
+		def spy(doctype, name, *a, **kw):
+			asked.append(name)
+			return real(doctype, name, *a, **kw)
+
+		with patch.object(payment_state, "document_lock", spy):
+			self.go("2027-01-26")
+
+		self.assertIn(old, asked)
+		self.assertEqual(frappe.db.get_value("Sales Order", old, "status"), "Closed")
+
+	def test_the_order_page_of_a_closed_renewal_says_it_is_no_longer_valid(self):
+		from fossdoc_shop.tests.seed import use_language
+
+		self.server_paid_until("2027-01-30")
+		self.go("2027-01-23")
+		old = self.open_order()
+		frappe.db.set_value("Sales Order", old, "status", "Closed")
+		html = (Path(frappe.get_app_path("fossdoc_shop")) / "templates" / "pages" / "order.html").read_text(
+			encoding="utf-8"
+		)
+		self.assertIn("{% elif order_closed %}", html)
+		doc = frappe.get_doc("Sales Order", old)
+		self.assertTrue(cart.hosted(doc) and doc.status in payment_state.UNPAYABLE)
+		for lang, text in (("uk", "більше не діє"), ("ru", "больше не действует"), ("en", "no longer valid")):
+			use_language(self, lang)
+			self.assertIn(text, frappe._("Це замовлення більше не діє. Актуальну оплату дивіться в розділі"))
 
 	def test_a_dry_run_lists_what_would_be_done(self):
 		self.server_paid_until("2027-01-30")

@@ -84,8 +84,11 @@ def get_context(context):
 		and _number(doc.advance_paid) > 0
 	)
 	# the server of a rental: the address and the state in the words of the customer (hosting/status.py)
-	from fossdoc_shop.hosting import status
+	from fossdoc_shop.hosting import cart, status
 
+	context.order_closed = (
+		doc.doctype == "Sales Order" and doc.get("status") in UNPAYABLE and cart.hosted(doc)
+	)  # an old link of a letter: the order is no longer the one to pay
 	context.hosting = status.block(doc)
 	context.badge = status.badge_of(doc)  # the plain status of a rented server; None for any other document
 	for row in doc.get("items") or []:
