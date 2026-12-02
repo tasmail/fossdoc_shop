@@ -53,4 +53,5 @@ def get_context(context):
 	brand = branding.brand()
 	context.calculator_url = brand["calculator_url"]
 	context.cart_url = brand["cart_url"]
+	context.orders_url = brand["orders_url"]
 	return context

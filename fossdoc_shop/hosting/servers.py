@@ -399,6 +399,32 @@ def unfinished_orders(subdomain: str, exclude: str = "") -> list[str]:
 	)
 
 
+def unpaid_renewals(subdomain: str) -> tuple[list[str], list[str]]:
+	"""The renewal orders of the server that are submitted and unpaid and that the owner did not close or hold, the newest first, as
+	(open, stale): a renewal made before the last payment of the server (any paid order that counts for its plan) is stale."""
+	paid = frappe.db.sql(
+		"SELECT MAX(hosting_paid_at) FROM `tabSales Order` WHERE hosting_subdomain = %s AND docstatus < 2 AND hosting_state IN %s",
+		(subdomain, plan.COUNTING),
+	)[0][0]
+	rows = frappe.db.sql(
+		"SELECT name, creation FROM `tabSales Order` WHERE hosting_subdomain = %s AND docstatus = 1 AND hosting_action = %s"
+		" AND hosting_kind = %s AND IFNULL(hosting_state, '') = '' AND status NOT IN ('Closed', 'On Hold', 'Completed')"
+		" ORDER BY creation DESC",
+		(subdomain, cart.UPDATE_LICENCE, plan.RENEW),
+	)
+	# `creation` is the clock of the site and `hosting_paid_at` is UTC
+	cutoff = plan.local(paid) if paid else None
+	live = [name for name, creation in rows if not cutoff or creation > cutoff]
+	return live, [name for name, _creation in rows if name not in live]
+
+
+def open_renewal(subdomain: str) -> str | None:
+	"""The one open renewal order of the server (the payment reminders make it; the customer's own button returns it), or None. An
+	unpaid renewal made before the last payment of the server is stale: it is not the open one."""
+	live, _stale = unpaid_renewals(subdomain)
+	return live[0] if live else None
+
+
 def earlier_unfinished(order: str) -> str | None:
 	"""The paid order of the same server that comes before this one and is not finished: the host runs of one server are served in
 	the paid order, never two at once, and an earlier one that waits for the owner holds the later ones. None when the order

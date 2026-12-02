@@ -7,6 +7,8 @@ progress, its state (payment_state.py), which replaces the button with a notice.
 
 from decimal import ROUND_HALF_UP, Decimal
 
+from fossdoc_shop.payment_state import UNPAYABLE
+
 # The documents whose unpaid remainder ERPNext computes in get_amount() of the Payment Request.
 ORDERS = ("Sales Order", "Purchase Order")
 INVOICES = ("Sales Invoice", "Purchase Invoice")
@@ -27,9 +29,10 @@ def unpaid_amount(doc, precision=2):
 	It follows get_amount() of erpnext/accounts/doctype/payment_request/payment_request.py (version-15), which is
 	what the Payment Request charges: for an order (rounded_total or grand_total) less the advance paid, for an
 	invoice the outstanding amount. A draft, a cancelled document and a document of any other type (a Quotation
-	cannot be paid at all) have no remainder, so the button is not shown for them.
+	cannot be paid at all) have no remainder, so the button is not shown for them. An order that is closed or on hold has none
+	either (an old renewal that a later payment made stale).
 	"""
-	if getattr(doc, "docstatus", None) != 1:
+	if getattr(doc, "docstatus", None) != 1 or getattr(doc, "status", None) in UNPAYABLE:
 		return 0
 	doctype = getattr(doc, "doctype", None)
 	other_currency = getattr(doc, "party_account_currency", None) != getattr(doc, "currency", None)

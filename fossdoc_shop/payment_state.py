@@ -29,6 +29,8 @@ CHECKOUT_PATH = "/wayforpay_checkout?order={}"
 SERVICE = "WayForPay"
 LOCK_SECONDS = 30
 DOCTYPES = ("Sales Order", "Sales Invoice")
+# An order that the owner (or the payment reminders, for an old renewal) closed or put on hold is not paid any more.
+UNPAYABLE = ("Closed", "On Hold")
 
 # The bank has answered "in process" and the money may be on its way: nothing new is started.
 PROCESSING = "processing"

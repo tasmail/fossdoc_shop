@@ -148,7 +148,8 @@ def save_cart_topup(subdomain: str, kind: str = "renew", seats: int = 0, lang: s
 	When the cart already holds exactly that one rental line it is made the order of the server (`cart: true`: its fields are
 	the server's name and firm, the kind, the customer's e-mail; no name is reserved, no firm is asked for); otherwise
 	`cart: false` and the front end puts the line into the cart (a cart with another rental quantity gets this one) and calls
-	the method again. A cart with any other line is refused, one new payment of a server is on its way at a time."""
+	the method again. A cart with any other line is refused, one new payment of a server is on its way at a time. A renewal that is
+	already open as an order (made by the payment reminders or earlier) is not made again: the answer names it (`order`)."""
 	if lang in LANGUAGES:
 		frappe.local.lang = lang
 	if not store.settings()["enabled"]:
@@ -183,6 +184,12 @@ def save_cart_topup(subdomain: str, kind: str = "renew", seats: int = 0, lang: s
 		"amount": round(rate * qty, 2) if rate else None,
 		"cart": False,
 	}
+	opened = servers.open_renewal(server.name) if kind == "renew" else None
+	if opened:
+		return {
+			**answer,
+			"order": opened,
+		}  # one open renewal per server: the customer goes to it, nothing is put into the cart
 	quotation = cart.open_cart_quotation(frappe.session.user)
 	if not quotation or not cart.quotation_has_rental(quotation):
 		return answer
