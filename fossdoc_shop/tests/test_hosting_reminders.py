@@ -14,7 +14,7 @@ import frappe
 from fossdoc_shop import overrides, payment_state
 from fossdoc_shop.hosting import api, cart, plan, reminders, servers, state, store
 from fossdoc_shop.setup import ensure_late_fee_item, ensure_reminder_mails
-from fossdoc_shop.templates.pages.order import unpaid_amount
+from fossdoc_shop.templates.pages.order import is_closed_renewal, unpaid_amount
 from fossdoc_shop.tests.hosting_case import ADMIN, RENTAL, run_threads
 from fossdoc_shop.tests.seed import seed_settings
 from fossdoc_shop.tests.test_hosting_topup import TopupCase
@@ -606,13 +606,21 @@ class TestTheSwitchAndTheTestArguments(ReminderCase):
 			"Sales Order", seats, {"hosting_state": "done", cart.PAID_AT: state.utcnow() - timedelta(days=1)}
 		)
 		frappe.db.commit()
+		frappe.db.delete("Error Log", {"error": ["like", "%does not fit the order%"]})  # of an earlier run
+		frappe.db.commit()
 		with patch.object(servers, "price", lambda: (None, None)):
 			report = self.go("2027-01-26")
-		frappe.db.rollback()  # what was not committed inside the locks is gone now
+
+		def other_connection():  # what another request sees: only what was committed
+			return (
+				frappe.db.get_value("Sales Order", old, "status"),
+				bool(frappe.db.exists("Error Log", {"error": ["like", "%does not fit the order%"]})),
+			)
+
+		results, errors = run_threads(frappe.local.site, [other_connection])
 
 		self.assertEqual((report["orders"], report["letters"], report["errors"]), (0, 0, 0))
-		self.assertEqual(frappe.db.get_value("Sales Order", old, "status"), "Closed")
-		self.assertTrue(frappe.db.exists("Error Log", {"error": ["like", "%does not fit the order%"]}))
+		self.assertEqual((errors, results), ([], [("Closed", True)]))
 
 	def test_a_stale_order_is_closed_under_its_own_payment_lock(self):
 		self.server_paid_until("2027-01-30")
@@ -649,7 +657,9 @@ class TestTheSwitchAndTheTestArguments(ReminderCase):
 		)
 		self.assertIn("{% elif order_closed %}", html)
 		doc = frappe.get_doc("Sales Order", old)
-		self.assertTrue(cart.hosted(doc) and doc.status in payment_state.UNPAYABLE)
+		self.assertTrue(is_closed_renewal(doc, False, cart.hosted(doc)))
+		doc.advance_paid = 300  # a paid order that was closed afterwards keeps its Paid pill
+		self.assertFalse(is_closed_renewal(doc, True, cart.hosted(doc)))
 		for lang, text in (("uk", "більше не діє"), ("ru", "больше не действует"), ("en", "no longer valid")):
 			use_language(self, lang)
 			self.assertIn(text, frappe._("Це замовлення більше не діє. Актуальну оплату дивіться в розділі"))
