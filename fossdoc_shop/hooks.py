@@ -26,6 +26,9 @@ after_install = [
 	"fossdoc_shop.setup.ensure_calculation_mail",
 	"fossdoc_shop.setup.ensure_payment_mail",
 	"fossdoc_shop.setup.ensure_licence_updated_mail",
+	"fossdoc_shop.setup.ensure_late_fee_item",
+	"fossdoc_shop.setup.ensure_reminder_mails",
+	"fossdoc_shop.setup.add_agreement_paragraph",
 	"fossdoc_shop.setup.ensure_portal_menu",
 ]
 after_migrate = [
@@ -34,6 +37,9 @@ after_migrate = [
 	"fossdoc_shop.setup.ensure_calculation_mail",
 	"fossdoc_shop.setup.ensure_payment_mail",
 	"fossdoc_shop.setup.ensure_licence_updated_mail",
+	"fossdoc_shop.setup.ensure_late_fee_item",
+	"fossdoc_shop.setup.ensure_reminder_mails",
+	"fossdoc_shop.setup.add_agreement_paragraph",
 	"fossdoc_shop.setup.ensure_portal_menu",
 	"fossdoc_shop.rates.refresh",
 ]
@@ -75,11 +81,12 @@ override_whitelisted_methods = {
 }
 
 # The rate of the National Bank: a new one makes the prices in hryvnia (see rates.py).
-# The hand-over of the paid servers is looked at every 5 minutes (hosting/handover.py).
+# The hand-over of the paid servers is looked at every 5 minutes (hosting/handover.py); the payment reminders go out once a day.
 scheduler_events = {
 	"hourly": ["fossdoc_shop.rates.update"],
 	"cron": {
 		"*/5 * * * *": ["fossdoc_shop.hosting.handover.retry"],
 		"* * * * *": ["fossdoc_shop.hosting.automatic.poll"],
+		"0 9 * * *": ["fossdoc_shop.hosting.reminders.enqueue_run"],
 	},
 }

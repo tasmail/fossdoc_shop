@@ -64,6 +64,7 @@
 		{% else %}
 		<p>{{ _("Оплату отримано. Якщо виникнуть питання, відповідайте на цей лист.") }}</p>
 		{% endif %}
+		{# fossdoc-latefee #}<p style="margin:0 0 18px;font-size:13px">{{ _("Купуючи на сайті, Покупець автоматично погоджується з цими умовами.") }} <a href="{{ brand().site }}/terms">{{ _("Умови") }}</a></p>
 		<p style="margin:0">{{ _("З повагою,") }}<br>{{ b.legal_name }}</p>
 	</div>
 	<div style="background:{{ b.footer }};color:#ddd;padding:14px 24px;font-size:12px">

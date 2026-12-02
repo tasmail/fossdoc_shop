@@ -32,6 +32,13 @@
    "description": "The choice of the server address in the checkout of a rental. Off: nothing changes for the customers."
   },
   {
+   "fieldname": "payment_reminders_enabled",
+   "label": "Payment reminders",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "On: every day the shop makes the renewal order of a rented server a week before its 'Paid until' date, mails the customer every 3 days, adds 200 UAH for a late payment (at most 10 times) and sends the last warning before the server is deleted. Needs 'Enabled' above. Off (default): nothing is made or sent."
+  },
+  {
    "fieldname": "reservation_minutes",
    "label": "Reservation, minutes",
    "fieldtype": "Int",
@@ -131,6 +138,7 @@
  ],
  "field_order": [
   "enabled",
+  "payment_reminders_enabled",
   "reservation_minutes",
   "max_reservations_per_account",
   "rental_months",

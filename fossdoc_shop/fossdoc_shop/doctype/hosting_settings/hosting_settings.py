@@ -73,9 +73,12 @@ class HostingSettings(Document):
 				)
 
 	def on_update(self):
-		"""The item "Мої сервери" of the portal menu is shown while the hosting is on."""
+		"""The item "Мої сервери" of the portal menu is shown while the hosting is on; the payment letter names the terms while
+		the payment reminders are on."""
+		from fossdoc_shop import setup
+
 		before = self.get_doc_before_save()
 		if before is None or bool(before.enabled) != bool(self.enabled):
-			from fossdoc_shop import setup
-
 			setup.set_portal_menu_enabled(bool(self.enabled))
+		if self.payment_reminders_enabled and (before is None or not before.payment_reminders_enabled):
+			setup.add_agreement_paragraph()

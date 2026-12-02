@@ -5,10 +5,19 @@ from frappe.tests.utils import FrappeTestCase
 
 from fossdoc_shop.calculation import MARKER
 from fossdoc_shop.setup import (
+	AGREEMENT,
+	LATEFEE_MARK,
 	LETTER_HEAD,
 	NOTIFICATION,
+	PAYMENT_NOTIFICATION,
 	PRINT_FORMAT,
+	SIGNATURE,
+	add_agreement_paragraph,
 	ensure_calculation_mail,
+	ensure_late_fee_item,
+	ensure_payment_mail,
+	ensure_reminder_mails,
+	read,
 	refresh_templates,
 )
 from fossdoc_shop.tests.seed import seed_settings, use_language
@@ -244,3 +253,150 @@ class TestOneSourceOfLook(FrappeTestCase):
 		self.assertIn("https://shop.test.example/calc", letter)
 		self.assertIn("Test Legal LLC", letter)
 		self.assertIn("TestDoc", letter)
+
+
+class TestPaymentRemindersSetup(FrappeTestCase):
+	"""The agreement paragraph of the payment letter, the item of the fee and the two letters of the reminders."""
+
+	def setUp(self):
+		use_language(self)
+		seed_settings()
+		ensure_payment_mail()
+		self.switch = frappe.db.get_single_value("Hosting Settings", "payment_reminders_enabled")
+		frappe.db.set_single_value("Hosting Settings", "payment_reminders_enabled", 1)
+		frappe.clear_cache(doctype="Hosting Settings")
+		# the letter as it was before the paragraph: the old shipped text
+		self.old = read("payment_mail.html").replace(AGREEMENT, "")
+		frappe.db.set_value("Notification", PAYMENT_NOTIFICATION, "message", self.old)
+		frappe.db.delete(
+			"Comment", {"reference_doctype": "Notification", "reference_name": PAYMENT_NOTIFICATION}
+		)
+
+	def tearDown(self):
+		frappe.db.rollback()
+		frappe.db.set_single_value("Hosting Settings", "payment_reminders_enabled", self.switch or 0)
+		frappe.clear_cache(doctype="Hosting Settings")
+
+	def message(self):
+		return frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message")
+
+	def test_the_paragraph_is_added_once_before_the_signature_and_the_old_text_is_kept_in_a_comment(self):
+		add_agreement_paragraph()
+		add_agreement_paragraph()
+
+		message = self.message()
+		self.assertEqual(message.count(LATEFEE_MARK), 1)
+		self.assertIn(AGREEMENT + SIGNATURE, message)
+		self.assertEqual(message.replace(AGREEMENT, ""), self.old)
+		(comment,) = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Notification", "reference_name": PAYMENT_NOTIFICATION},
+			pluck="content",
+		)
+		self.assertIn("before the signature", comment)
+		self.assertIn("З повагою", comment)
+		rendered = frappe.render_template(message, {"doc": frappe._dict(reference_doctype="Payment Request")})
+		self.assertIn("https://shop.test.example/terms", rendered)
+		self.assertIn("автоматично погоджується", rendered)
+
+	def test_the_new_template_has_the_same_paragraph_so_a_new_site_needs_no_insert(self):
+		self.assertIn(AGREEMENT, read("payment_mail.html"))
+		frappe.db.set_value("Notification", PAYMENT_NOTIFICATION, "message", read("payment_mail.html"))
+
+		add_agreement_paragraph()
+
+		self.assertEqual(self.message(), read("payment_mail.html"))
+		self.assertFalse(frappe.db.exists("Comment", {"reference_name": PAYMENT_NOTIFICATION}))
+
+	def test_nothing_is_added_while_the_reminders_are_off(self):
+		frappe.db.set_single_value("Hosting Settings", "payment_reminders_enabled", 0)
+		frappe.clear_cache(doctype="Hosting Settings")
+
+		add_agreement_paragraph()
+
+		self.assertEqual(self.message(), self.old)
+
+	def test_the_switch_putting_the_reminders_on_adds_it(self):
+		frappe.db.set_single_value("Hosting Settings", "payment_reminders_enabled", 0)
+		frappe.clear_cache(doctype="Hosting Settings")
+		settings = frappe.get_doc("Hosting Settings")
+		settings.payment_reminders_enabled = 1
+		settings.save()
+
+		self.assertIn(LATEFEE_MARK, self.message())
+
+	def test_what_the_managers_made_stays_the_letter_head_the_print_format_and_a_disabled_letter(self):
+		frappe.db.set_value("Letter Head", LETTER_HEAD, "content", "<b>edited head</b>")
+		frappe.db.set_value("Print Format", "Підтвердження оплати FossDoc", "html", "edited receipt")
+		frappe.db.set_value("Notification", PAYMENT_NOTIFICATION, {"enabled": 0, "attach_print": 0})
+
+		add_agreement_paragraph()
+
+		self.assertEqual(frappe.db.get_value("Letter Head", LETTER_HEAD, "content"), "<b>edited head</b>")
+		self.assertEqual(
+			frappe.db.get_value("Print Format", "Підтвердження оплати FossDoc", "html"), "edited receipt"
+		)
+		self.assertEqual(
+			frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, ["enabled", "attach_print"]), (0, 0)
+		)
+		self.assertIn(LATEFEE_MARK, self.message())
+
+	def test_a_letter_that_a_manager_rewrote_gets_the_paragraph_before_its_last_closing_tag(self):
+		frappe.db.set_value("Notification", PAYMENT_NOTIFICATION, "message", "<div><p>my words</p></div>")
+
+		add_agreement_paragraph()
+
+		self.assertEqual(self.message(), "<div><p>my words</p>" + AGREEMENT + "</div>")
+		comment = frappe.db.get_value(
+			"Comment",
+			{"reference_name": PAYMENT_NOTIFICATION, "reference_doctype": "Notification"},
+			"content",
+		)
+		self.assertIn("the signature was not found", comment)
+		self.assertIn("my words", comment)
+
+	def test_the_marker_is_not_one_of_the_marks_that_replace_the_whole_letter(self):
+		frappe.db.set_value(
+			"Notification", PAYMENT_NOTIFICATION, "message", self.old.replace("fossdoc-hosting", "x")
+		)
+		ensure_payment_mail()  # the old marks decide: this one is replaced (the old behaviour)
+		self.assertIn("fossdoc-hosting", self.message())
+		self.assertNotIn(
+			LATEFEE_MARK,
+			frappe.db.get_value("Notification", PAYMENT_NOTIFICATION, "message").replace(AGREEMENT, ""),
+		)
+
+	def test_the_item_of_the_fee_is_a_service_made_once(self):
+		frappe.db.delete("Item", {"item_code": "FD-SRV-LATEFEE"})
+
+		ensure_late_fee_item()
+		ensure_late_fee_item()
+
+		item = frappe.db.get_value(
+			"Item", "FD-SRV-LATEFEE", ["item_name", "is_stock_item", "is_sales_item"], as_dict=True
+		)
+		self.assertEqual(
+			(item.item_name, item.is_stock_item, item.is_sales_item), ("Надбавка за прострочену оплату", 0, 1)
+		)
+		self.assertFalse(frappe.db.exists("Item Price", {"item_code": "FD-SRV-LATEFEE"}))
+		self.assertFalse(frappe.db.exists("Website Item", {"item_code": "FD-SRV-LATEFEE"}))
+
+	def test_the_two_letters_are_made_once_and_the_edits_of_a_manager_stay(self):
+		from fossdoc_shop.hosting.reminders import FINAL_NOTIFICATION, REMINDER_NOTIFICATION
+
+		ensure_reminder_mails()
+		frappe.db.set_value("Notification", FINAL_NOTIFICATION, "message", "edited by a manager")
+
+		ensure_reminder_mails()
+
+		self.assertEqual(
+			frappe.db.get_value("Notification", FINAL_NOTIFICATION, "message"), "edited by a manager"
+		)
+		for name in (REMINDER_NOTIFICATION, FINAL_NOTIFICATION):
+			row = frappe.db.get_value(
+				"Notification", name, ["document_type", "event", "enabled"], as_dict=True
+			)
+			self.assertEqual((row.document_type, row.event, row.enabled), ("Sales Order", "Custom", 1))
+			self.assertFalse(frappe.get_all("Notification Recipient", filters={"parent": name}))
+		refresh_templates()
+		self.assertIn("fossdoc_shop", frappe.db.get_value("Notification", FINAL_NOTIFICATION, "message"))

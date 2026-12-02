@@ -55,6 +55,7 @@ def settings() -> dict:
 		"licence_buffer_months": min(
 			max(int(_buffer(_stored(SETTINGS, "licence_buffer_months"))), 0), MAX_BUFFER_MONTHS
 		),
+		"reminders": bool(get(SETTINGS, "payment_reminders_enabled")),
 		"transport": "automatic" if get(SETTINGS, "automatic_transport") else "manual",
 		"host": (get(SETTINGS, "host") or "").strip(),
 		"order_public_key": (_stored_or(SETTINGS, "order_public_key")).strip(),

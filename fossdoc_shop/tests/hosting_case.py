@@ -31,6 +31,7 @@ SETTING_FIELDS = (
 	"handover_attempts",
 	"attention_hours",
 	"rental_months",
+	"payment_reminders_enabled",
 )
 
 
@@ -182,6 +183,9 @@ class HostedCase(FrappeTestCase):
 				)  # the file of the disk goes too
 			frappe.db.delete("Comment", {"reference_doctype": "Sales Order", "reference_name": order})
 			frappe.db.delete("Payment Request", {"reference_name": order})
+			frappe.db.set_value(
+				"Sales Order", order, "docstatus", 0
+			)  # an order that the job submitted is deleted too
 			frappe.delete_doc("Sales Order", order, force=True, ignore_permissions=True)
 		frappe.db.delete("Hosted Domain", {"name": ["like", f"{PREFIX}%"]})
 		frappe.db.delete("Email Queue", {"reference_doctype": "Sales Order"})

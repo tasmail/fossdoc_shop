@@ -138,3 +138,39 @@ class TestPaymentInProgressTexts(FrappeTestCase):
 				"Оплата обробляється банком, підтвердження може надійти не одразу. Після підтвердження вам буде надіслано лист. Не оплачуйте повторно."
 			),
 		)
+
+
+class TestPaymentRemindersTexts(FrappeTestCase):
+	"""Every text of the reminders is in both files of translations, and is not left as the Ukrainian source."""
+
+	def test_every_new_text_has_a_russian_and_an_english_row(self):
+		import csv
+		import re
+		from pathlib import Path
+
+		from fossdoc_shop import setup
+		from fossdoc_shop.hosting import cart, reminders
+
+		root = Path(frappe.get_app_path("fossdoc_shop"))
+		texts = {
+			cart.LATE_FEE_NAME,
+			reminders.REMINDER_NOTIFICATION,
+			reminders.FINAL_NOTIFICATION,
+			"Для цього сервера вже є замовлення на продовження. Знайдіть його в розділі «Мої сервери».",
+			"Це замовлення закрите, його оплатити не можна.",
+		}
+		for name in ("payment_reminder_mail.html", "payment_final_mail.html"):
+			texts |= set(
+				re.findall(r'_\("([^"]+)"\)', (root / "templates" / name).read_text(encoding="utf-8"))
+			)
+		texts |= set(re.findall(r'_\("([^"]+)"\)', setup.AGREEMENT))
+		for lang in ("ru", "en"):
+			rows = {
+				r[0]: r[1]
+				for r in csv.reader((root / "translations" / f"{lang}.csv").open(encoding="utf-8"))
+				if len(r) > 1
+			}
+			for text in sorted(texts):
+				with self.subTest(lang=lang, text=text):
+					self.assertIn(text, rows)
+					self.assertNotEqual(rows[text], text)
