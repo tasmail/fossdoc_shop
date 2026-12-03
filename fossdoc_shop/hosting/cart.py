@@ -454,12 +454,13 @@ def clear_marker(name: str) -> bool:
 
 
 def cart_parties(user: str) -> list[str]:
-	"""The customers of the user (the Contact with his e-mail), as Webshop's `get_party` finds them."""
+	"""The parties of the user (the Contact with his e-mail is linked to a Customer or to a Lead), as Webshop's
+	`get_party` finds them: the cart of a user who was a Lead before belongs to that Lead."""
 	return frappe.get_all(
 		"Dynamic Link",
 		filters={
 			"parenttype": "Contact",
-			"link_doctype": "Customer",
+			"link_doctype": ["in", ["Customer", "Lead"]],
 			"parent": ["in", frappe.get_all("Contact", filters={"email_id": user}, pluck="name") or [""]],
 		},
 		pluck="link_name",
