@@ -342,6 +342,30 @@ class TestSaveCartFields(CartCase):
 		frappe.db.set_value("Quotation", quotation.name, "party_name", "Another Customer")
 		self.assertIsNone(cart.open_cart_quotation(A))  # a cart of a customer that is not his
 
+	def test_the_cart_of_a_user_who_was_a_lead_is_found(self):
+		quotation = self.make_cart(A)
+		lead = frappe.get_doc({"doctype": "Lead", "first_name": "Cart", "email_id": A}).insert(
+			ignore_permissions=True
+		)
+		self.addCleanup(frappe.delete_doc, "Lead", lead.name, force=True)
+		contact = frappe.get_doc(
+			{
+				"doctype": "Contact",
+				"first_name": "Cart",
+				"email_ids": [{"email_id": A, "is_primary": 1}],
+				# the Customer of the account is linked too: the lookup by the Customers alone found no cart
+				"links": [
+					{"link_doctype": "Lead", "link_name": lead.name},
+					{"link_doctype": "Customer", "link_name": self.customer},
+				],
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(frappe.delete_doc, "Contact", contact.name, force=True)
+		frappe.db.set_value("Quotation", quotation.name, {"quotation_to": "Lead", "party_name": lead.name})
+
+		self.assertEqual(cart.open_cart_quotation(A), quotation.name)
+		self.assertEqual(set(cart.cart_parties(A)), {lead.name, self.customer})
+
 	def test_the_messages_come_in_the_language_of_the_page(self):
 		self.make_cart(A)
 		frappe.set_user(A)
