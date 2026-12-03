@@ -353,14 +353,18 @@ class TestSaveCartFields(CartCase):
 				"doctype": "Contact",
 				"first_name": "Cart",
 				"email_ids": [{"email_id": A, "is_primary": 1}],
-				"links": [{"link_doctype": "Lead", "link_name": lead.name}],
+				# the Customer of the account is linked too: the lookup by the Customers alone found no cart
+				"links": [
+					{"link_doctype": "Lead", "link_name": lead.name},
+					{"link_doctype": "Customer", "link_name": self.customer},
+				],
 			}
 		).insert(ignore_permissions=True)
 		self.addCleanup(frappe.delete_doc, "Contact", contact.name, force=True)
 		frappe.db.set_value("Quotation", quotation.name, {"quotation_to": "Lead", "party_name": lead.name})
 
-		self.assertEqual(set(cart.cart_parties(A)), {lead.name})  # the Lead makes a Contact of its own too
 		self.assertEqual(cart.open_cart_quotation(A), quotation.name)
+		self.assertEqual(set(cart.cart_parties(A)), {lead.name, self.customer})
 
 	def test_the_messages_come_in_the_language_of_the_page(self):
 		self.make_cart(A)
