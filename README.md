@@ -213,3 +213,7 @@ It is switched off: `Hosting Settings.enabled` is off by default and nothing cha
 The rules and the races are tested without a site (`tests/test_hosting_validate.py`, `tests/test_hosting_reservation.py`); the
 DocTypes, the lock, the methods and the cart are tested in the bench (`tests/test_hosting_site.py`, `tests/test_hosting_cart.py`,
 which makes the company and the item groups with ERPNext's own `before_tests` on a bare site).
+
+## Licence
+
+Copyright (c) 2026 Andrii Tkachenko and Andrew Salko. Licensed under the GNU AGPL-3.0-or-later; versions released before this change remain available under the MIT licence they were published with. See `LICENSE`.
