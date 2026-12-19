@@ -1,9 +1,9 @@
 app_name = "fossdoc_shop"
 app_title = "FossDoc Shop"
-app_publisher = "FOSS-On-Line"
+app_publisher = "Andrii Tkachenko"
 app_description = "FossDoc shop: calculation e-mail, commercial offer PDF and orders"
 app_email = "foss@foss.ua"
-app_license = "gpl-3.0"
+app_license = "AGPL-3.0-or-later"
 # installed after these: the classes and the endpoints of the shop replace theirs
 required_apps = ["erpnext", "payments", "wayforpay", "webshop"]
 
