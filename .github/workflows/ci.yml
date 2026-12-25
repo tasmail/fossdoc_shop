@@ -107,5 +107,5 @@ jobs:
         run: |
           # the PDF tests need the web server: wkhtmltopdf fetches the styles from the site
           nohup bench serve --port 8000 > /tmp/serve.log 2>&1 &
-          until curl -sf -H "Host: $SITE" localhost:8000/api/method/ping > /dev/null; do sleep 1; done
+          timeout 120 bash -c 'until curl -sf -H "Host: $SITE" localhost:8000/api/method/ping > /dev/null; do sleep 1; done'
           bench --site "$SITE" run-tests --app fossdoc_shop

@@ -78,15 +78,17 @@ class TestCalculationMail(FrappeTestCase):
 		def default_after(current):
 			frappe.delete_doc("Letter Head", LETTER_HEAD, force=True)
 			frappe.db.delete("Letter Head", {"name": ["in", ["Company Letterhead - Grey", "Chosen"]]})
-			frappe.get_doc(
-				{
-					"doctype": "Letter Head",
-					"letter_head_name": current,
-					"source": "HTML",
-					"content": "x",
-					"is_default": 1,
-				}
-			).insert(ignore_permissions=True)
+			frappe.db.set_value("Letter Head", {"is_default": 1}, "is_default", 0)
+			if current:
+				frappe.get_doc(
+					{
+						"doctype": "Letter Head",
+						"letter_head_name": current,
+						"source": "HTML",
+						"content": "x",
+						"is_default": 1,
+					}
+				).insert(ignore_permissions=True)
 			ensure_letter_head()
 			return frappe.db.get_value("Letter Head", {"is_default": 1}, "name")
 
@@ -94,6 +96,7 @@ class TestCalculationMail(FrappeTestCase):
 			default_after("Company Letterhead - Grey"), LETTER_HEAD
 		)  # ERPNext 16 makes it at install
 		self.assertEqual(default_after("Chosen"), "Chosen")
+		self.assertEqual(default_after(None), LETTER_HEAD)  # a site with no default
 
 	def test_the_notification_mails_the_sender_of_a_calculation_only(self):
 		doc = frappe.get_doc("Notification", NOTIFICATION)

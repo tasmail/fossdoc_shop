@@ -179,6 +179,8 @@ class TestManualHandover(HostedCase):
 		from fossdoc_shop import licensing
 
 		self.assertEqual(made.licence, licensing.file_bytes(licensing.issued_file(order)))
+		# the stored file goes out as it was issued, with its byte order mark (Frappe 16 drops it when it decodes a file)
+		self.assertTrue(made.licence.startswith(b"\xef\xbb\xbf<FossDocApplicationServerLicense"))
 		self.assertEqual(made.init_name, "tsth-acme.fossdoc.com.json")
 		self.assertEqual(json.loads(made.init), {"admin_email": ADMIN})
 		self.assertEqual(made.order_ref, order)
