@@ -215,6 +215,16 @@ The rules and the races are tested without a site (`tests/test_hosting_validate.
 DocTypes, the lock, the methods and the cart are tested in the bench (`tests/test_hosting_site.py`, `tests/test_hosting_cart.py`,
 which makes the company and the item groups with ERPNext's own `before_tests` on a bare site).
 
+## Customers stay off the Desk with Wiki 3
+
+Wiki 3 gives its role `Wiki User` to every user: the patch of the migration from Wiki 2
+(`assign_wiki_user_to_active_users`) to every enabled one, Guest included, and its `after_insert` hook to every new one.
+Frappe makes that role with desk access and sets the type of a user from the roles at every save, so the customers of the
+shop and Guest would become System Users. `wiki_role.keep_off_desk` runs before every migration (`before_migrate`, so
+before that patch) and keeps the role without desk access: the type of every user follows the other roles, as before
+Wiki 3. The staff keeps the Desk through its own roles; a user whose only role is `Wiki User` is a Website User. A bench
+with Wiki 2 (Frappe 15) or without Wiki is left alone.
+
 ## Licence
 
 Copyright (c) 2026 Andrii Tkachenko and Andrew Salko. Licensed under the GNU AGPL-3.0-or-later; versions released before this change remain available under the MIT licence they were published with. See `LICENSE`.

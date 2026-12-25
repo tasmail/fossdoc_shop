@@ -32,6 +32,8 @@ after_install = [
 	"fossdoc_shop.setup.add_agreement_paragraph",
 	"fossdoc_shop.setup.ensure_portal_menu",
 ]
+# Before the patches of a migration: see wiki_role.
+before_migrate = ["fossdoc_shop.wiki_role.keep_off_desk"]
 after_migrate = [
 	"fossdoc_shop.orders.ensure_item_fields",
 	"fossdoc_shop.hosting.cart.ensure_fields",
