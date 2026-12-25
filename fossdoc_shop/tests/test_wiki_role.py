@@ -10,7 +10,7 @@ CUSTOMER = "wiki-role-customer@example.com"
 STAFF = "wiki-role-staff@example.com"
 
 
-wiki_3 = patch("fossdoc_shop.wiki_role.wiki_3", return_value=True)
+wiki_3 = patch("fossdoc_shop.wiki_role.wiki_3", new=lambda: True)
 
 
 def user(email, *roles):
