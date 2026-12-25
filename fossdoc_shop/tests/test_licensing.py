@@ -126,6 +126,37 @@ class TestLicenceOfAnOrder(FrappeTestCase):
 
 		self.assertEqual(fixed, clean)  # RSA PKCS#1 v1.5 is deterministic: the same key gives the same bytes
 
+	def test_a_key_saved_in_the_settings_is_read_back_whole(self):
+		"""Frappe 16 removes the tags it does not know from a saved value (Frappe 15 escapes them): the settings
+		escape the key first, so the same key comes back on both, whether it was sent as XML or already escaped."""
+		import html
+
+		from cryptography.hazmat.primitives.asymmetric import rsa
+		from frappe.client import set_value
+
+		from fossdoc_shop.tests.seed import seed_settings
+
+		def forget():
+			frappe.clear_document_cache("FossDoc Shop Settings", "FossDoc Shop Settings")
+
+		seed_settings()
+		self.addCleanup(forget)
+		original = key_xml(rsa.generate_private_key(public_exponent=65537, key_size=2048))
+		for sent in (original, html.escape(original, quote=False)):
+			with self.subTest(escaped=sent != original):
+				set_value(
+					"FossDoc Shop Settings",
+					"FossDoc Shop Settings",
+					{"license_version": "7.4", "license_signing_key": sent},
+				)
+				forget()
+				self.assertEqual(licensing.license_key(), original)
+				# a save that does not send the key (a form sends its mask) keeps it
+				frappe.get_doc("FossDoc Shop Settings").save()
+				forget()
+				self.assertEqual(licensing.license_key(), original)
+				licensing.load_private_key(licensing.license_key())
+
 	def test_a_key_with_a_missing_part_is_refused_with_its_name(self):
 		with self.assertRaisesRegex(ValueError, "inverseq"):
 			licensing.load_private_key(
