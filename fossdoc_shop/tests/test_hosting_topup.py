@@ -16,7 +16,7 @@ import frappe
 
 from fossdoc_shop.hosting import api, automatic, cart, desk, handover, package, servers, status
 from fossdoc_shop.tests.hosting_case import ADMIN, OTHER, RENTAL, HostedCase
-from fossdoc_shop.tests.seed import use_language
+from fossdoc_shop.tests.seed import seed_settings, use_language
 from fossdoc_shop.tests.test_hosting_automatic import RUN, AutomaticCase
 
 
@@ -682,6 +682,7 @@ class TestThePage(TopupCase):
 	def test_the_page_lists_the_servers_of_the_logged_in_customer_with_the_words_for_each_state(self):
 		use_language(self, "uk")
 		self.configure(enabled=1)
+		seed_settings()  # the address of the calculator
 		self.deployed("tsth-acme", seats=4)
 		making = self.make_order("tsth-new")
 		self.pay(making)

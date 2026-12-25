@@ -254,9 +254,9 @@ class TestSendPaymentLetter(FrappeTestCase):
 			patch("frappe.attach_print", return_value={"fname": "x.pdf", "fcontent": b""}),
 			patch("frappe.render_template", return_value="letter"),
 			patch("fossdoc_shop.licensing.issued_file", return_value="FILE-1"),
+			patch("fossdoc_shop.licensing.file_bytes", return_value=b"<xml/>"),
 			patch("fossdoc_shop.hosting.cart.is_hosted_order", return_value=hosted),
 		):
-			frappe.get_doc.return_value.get_content.return_value = b"<xml/>"
 			overrides.send_payment_letter(request())
 		return [a["fname"] for a in sendmail.call_args.kwargs["attachments"]]
 

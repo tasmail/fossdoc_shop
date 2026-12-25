@@ -178,10 +178,7 @@ class TestManualHandover(HostedCase):
 
 		from fossdoc_shop import licensing
 
-		licence = frappe.get_doc("File", licensing.issued_file(order))
-		raw = licence.get_content()
-		raw = raw.encode("utf-8") if isinstance(raw, str) else raw
-		self.assertEqual(made.licence, raw)
+		self.assertEqual(made.licence, licensing.file_bytes(licensing.issued_file(order)))
 		self.assertEqual(made.init_name, "tsth-acme.fossdoc.com.json")
 		self.assertEqual(json.loads(made.init), {"admin_email": ADMIN})
 		self.assertEqual(made.order_ref, order)

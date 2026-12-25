@@ -70,7 +70,7 @@ frappe.pages["hosting-handover"].on_page_load = function (wrapper) {
 		}
 		return (
 			'<tr data-order="' + esc(item.name) + '" data-attempt="' + (item.hosting_attempt || 0) + '"><td>' +
-			'<a href="/app/sales-order/' + encodeURIComponent(item.name) + '">' + esc(item.name) + "</a>" + flag + "</td><td>" +
+			'<a href="' + frappe.utils.get_form_link("Sales Order", item.name) + '">' + esc(item.name) + "</a>" + flag + "</td><td>" +
 			esc(item.hosting_subdomain || "") + "</td><td>" + esc(item.hosting_paid_at || "") + "</td><td>" +
 			esc(item.hosting_note || "") + (/^https:\/\/github\.com\//.test(item.hosting_run_url || "") ? ' <a href="' + esc(item.hosting_run_url) + '" target="_blank" rel="noopener">' + __("run") + "</a>" : "") + "</td><td>" + actions.join(" ") + "</td></tr>"
 		);

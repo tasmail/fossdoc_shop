@@ -503,6 +503,7 @@ class TestTheCartMethod(PlanCase):
 		currency = frappe.db.get_value("Price List", price_list, "currency") or "USD"
 		before = frappe.db.get_single_value("Webshop Settings", "price_list")
 		frappe.db.set_single_value("Webshop Settings", "price_list", price_list)
+		frappe.db.delete("Item Price", {"item_code": RENTAL, "price_list": price_list})  # of an earlier test
 		item_price = frappe.get_doc(
 			{
 				"doctype": "Item Price",

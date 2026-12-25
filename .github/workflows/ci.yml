@@ -15,3 +15,97 @@ jobs:
       - run: pip install ruff
       - run: ruff check .
       - run: ruff format --check .
+
+  # The tests need a Frappe site: they run here on a fresh bench with ERPNext, Payments, Webshop (our fork) and the
+  # WayForPay app, once for each Frappe version that production and the v16 copy use. Hosted runners on purpose: the
+  # repository is public, so a pull request from a fork must never run on our own runner. The passwords below belong
+  # to throwaway service containers of this job and protect nothing. No payment gateway is called.
+  test:
+    name: test (Frappe ${{ matrix.frappe }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - frappe: "15"
+            python: "3.11"
+            node: "20"
+            webshop: version-15
+          - frappe: "16"
+            python: "3.14"
+            node: "24"
+            webshop: clean-version-16
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MARIADB_ROOT_PASSWORD: ci-throwaway
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=5s --health-retries=20
+      # catches the letters of the end-to-end mail test: nothing leaves the runner
+      mailpit:
+        image: axllent/mailpit:v1.21
+        ports:
+          - 1025:1025
+          - 8025:8025
+    env:
+      SITE: shop.localhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: System packages (wkhtmltopdf makes the PDF of the offer and of the receipt)
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          curl -fsSL -o /tmp/wkhtmltox.deb https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-3/wkhtmltox_0.12.6.1-3.jammy_amd64.deb
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libcups2-dev libmariadb-dev /tmp/wkhtmltox.deb
+          echo "127.0.0.1 $SITE mailpit" | sudo tee -a /etc/hosts
+      - name: MariaDB settings Frappe needs
+        run: |
+          mysql --ssl-mode=DISABLED --host 127.0.0.1 -uroot -pci-throwaway -e "SET GLOBAL character_set_server = 'utf8mb4'; SET GLOBAL collation_server = 'utf8mb4_unicode_ci';"
+      - name: Bench, apps and site
+        run: |
+          pip install frappe-bench
+          cd ~
+          # the assets of Frappe are built: a print page reads their list
+          bench init frappe-bench --skip-redis-config-generation --python "$(which python)" --frappe-branch version-${{ matrix.frappe }}
+          cd frappe-bench
+          bench set-config -g db_host 127.0.0.1
+          bench set-config -g redis_cache redis://127.0.0.1:6379/0
+          bench set-config -g redis_queue redis://127.0.0.1:6379/1
+          bench set-config -g redis_socketio redis://127.0.0.1:6379/2
+          bench get-app --skip-assets erpnext --branch version-${{ matrix.frappe }}
+          bench get-app --skip-assets payments --branch version-${{ matrix.frappe }}
+          bench get-app --skip-assets --branch ${{ matrix.webshop }} https://github.com/tasmail/webshop
+          bench get-app --skip-assets https://github.com/tasmail/frappe-wayforpay
+          bench get-app --skip-assets fossdoc_shop "$GITHUB_WORKSPACE"
+          bench new-site "$SITE" --db-root-username root --db-root-password ci-throwaway --admin-password admin --no-mariadb-socket --mariadb-user-host-login-scope='%'
+          bench --site "$SITE" install-app erpnext
+          # the setup wizard makes the company (ERPNext 16 has no `before_tests`)
+          bench --site "$SITE" execute frappe.desk.page.setup_wizard.setup_wizard.setup_complete --kwargs "{'args': $(sed "s/{year}/$(date +%Y)/" "$GITHUB_WORKSPACE/fossdoc_shop/tests/fixtures/setup_wizard.json")}"
+          bench --site "$SITE" install-app payments webshop wayforpay fossdoc_shop
+          bench --site "$SITE" set-config allow_tests true
+          bench use "$SITE"
+      - name: Tests
+        working-directory: /home/runner/frappe-bench
+        run: |
+          # the PDF tests need the web server: wkhtmltopdf fetches the styles from the site
+          nohup bench serve --port 8000 > /tmp/serve.log 2>&1 &
+          until curl -sf -H "Host: $SITE" localhost:8000/api/method/ping > /dev/null; do sleep 1; done
+          bench --site "$SITE" run-tests --app fossdoc_shop

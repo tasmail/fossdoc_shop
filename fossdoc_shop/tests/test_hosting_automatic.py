@@ -342,8 +342,9 @@ class TestDispatch(AutomaticCase):
 		)
 		from fossdoc_shop import licensing
 
-		raw = frappe.get_doc("File", licensing.issued_file(order)).get_content()
-		self.assertEqual(base64.b64decode(blob["licence_b64"]), raw.encode() if isinstance(raw, str) else raw)
+		self.assertEqual(
+			base64.b64decode(blob["licence_b64"]), licensing.file_bytes(licensing.issued_file(order))
+		)
 		self.assertEqual(automatic.licence_problem(base64.b64decode(blob["licence_b64"])), None)
 		row = self.run_row(order)
 		self.assertEqual(

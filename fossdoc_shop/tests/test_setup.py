@@ -15,6 +15,7 @@ from fossdoc_shop.setup import (
 	add_agreement_paragraph,
 	ensure_calculation_mail,
 	ensure_late_fee_item,
+	ensure_letter_head,
 	ensure_payment_mail,
 	ensure_reminder_mails,
 	read,
@@ -72,6 +73,27 @@ class TestCalculationMail(FrappeTestCase):
 	def test_the_offer_has_a_letter_head_that_is_default_only_when_the_site_has_none(self):
 		self.assertTrue(frappe.db.exists("Letter Head", LETTER_HEAD))
 		self.assertEqual(frappe.db.count("Letter Head", {"is_default": 1}), 1)
+
+	def test_a_new_letter_head_takes_the_default_from_a_stock_one_of_erpnext_and_from_no_other(self):
+		def default_after(current):
+			frappe.delete_doc("Letter Head", LETTER_HEAD, force=True)
+			frappe.db.delete("Letter Head", {"name": ["in", ["Company Letterhead - Grey", "Chosen"]]})
+			frappe.get_doc(
+				{
+					"doctype": "Letter Head",
+					"letter_head_name": current,
+					"source": "HTML",
+					"content": "x",
+					"is_default": 1,
+				}
+			).insert(ignore_permissions=True)
+			ensure_letter_head()
+			return frappe.db.get_value("Letter Head", {"is_default": 1}, "name")
+
+		self.assertEqual(
+			default_after("Company Letterhead - Grey"), LETTER_HEAD
+		)  # ERPNext 16 makes it at install
+		self.assertEqual(default_after("Chosen"), "Chosen")
 
 	def test_the_notification_mails_the_sender_of_a_calculation_only(self):
 		doc = frappe.get_doc("Notification", NOTIFICATION)

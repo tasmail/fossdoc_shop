@@ -444,8 +444,7 @@ class TestHostedRentalOrder(FakeSettingsMixin, FrappeTestCase):
 		)
 
 	def licence(self, name):
-		content = frappe.get_doc("File", name).get_content()
-		return parse(content.encode() if isinstance(content, str) else content)
+		return parse(licensing.file_bytes(name))
 
 	def test_a_paid_hosted_rental_gets_the_rental_licence_as_the_file_of_the_order(self):
 		self.use_hosting(enabled=1, months=2)
@@ -481,7 +480,9 @@ class TestHostedRentalOrder(FakeSettingsMixin, FrappeTestCase):
 		third = licensing.issue_for_order(order.name)
 
 		self.assertEqual((second, third), (first, first))
-		self.assertEqual([f.file_name for f in self.files(order)], [licensing.LICENSE_FILE])
+		# one file; Frappe adds a part of the hash to the name when the disk already holds a License.xml of another order
+		(file,) = self.files(order)
+		self.assertRegex(file.file_name, licensing.LICENSE_FILE_PATTERN)
 		self.assertEqual(frappe.get_doc("File", second).get_content(), content)
 
 	def test_the_term_comes_from_the_setting(self):

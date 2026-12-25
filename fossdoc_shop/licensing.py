@@ -497,6 +497,15 @@ def issued_file(order_name: str, for_update: bool = False) -> str | None:
 	return rows[0][0] if rows else None
 
 
+def file_bytes(name: str) -> bytes:
+	"""The bytes of a File as they lie on the disk. `File.get_content` decodes a text file, and Frappe 16 decodes it as
+	utf-8-sig, which drops the byte order mark that a licence starts with (the server loads the file with it)."""
+	file = frappe.get_doc("File", name)
+	file.validate_file_url()
+	with open(file.get_full_path(), "rb") as stored:
+		return stored.read()
+
+
 def issue_for_order(order_name: str, paid_at: datetime | None = None) -> str | None:
 	"""Make the licence of a paid order, attach it to the order (private) and write its parameters into the
 	terms of the order. Returns the name of the File, or None when the order is left to a manager.
@@ -606,8 +615,7 @@ def demo_license(lead: str, owner: str, now: datetime | None = None) -> dict | N
 		limit_page_length=0,
 	)
 	for row in files:
-		content = frappe.get_doc("File", row.name).get_content()
-		content = content.encode() if isinstance(content, str) else content
+		content = file_bytes(row.name)
 		expires = expiry_of(content)
 		if expires and expires > now:
 			root = etree.fromstring(content.removeprefix(b"\xef\xbb\xbf"))
