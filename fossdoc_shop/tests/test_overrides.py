@@ -72,6 +72,19 @@ class TestDownloadPdf(FrappeTestCase):
 
 		self.assertEqual(original.call_args.kwargs["no_letterhead"], 1)
 
+	def test_the_print_settings_of_frappe_16_are_passed_on_only_to_an_endpoint_that_takes_them(self):
+		def frappe_15(doctype, name, **known): ...
+
+		def frappe_16(doctype, name, style=None, settings=None, **known): ...
+
+		for endpoint, expected in ((frappe_15, {}), (frappe_16, {"style": "Modern", "settings": "{}"})):
+			with patch("frappe.utils.print_format.download_pdf", autospec=endpoint) as original:
+				download_pdf("Quotation", "QTN-1", style="Modern", settings="{}")
+				download_pdf("Quotation", "QTN-2", style="None")
+			first, second = (call.kwargs for call in original.call_args_list)
+			self.assertEqual({key: first[key] for key in ("style", "settings") if key in first}, expected)
+			self.assertNotIn("style", second)
+
 	def test_the_hook_points_at_the_override(self):
 		from fossdoc_shop import hooks
 

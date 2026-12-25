@@ -128,7 +128,7 @@ class TestCaptcha(FrappeTestCase):
 		request.headers = {}
 		with (
 			patch.object(frappe.local, "request", request, create=True),
-			patch.object(frappe.conf, "host_name", "https://WWW.fossdoc.com/", create=True),
+			patch.dict(frappe.conf, {"host_name": "https://WWW.fossdoc.com/"}),
 		):
 			self.verify(reply(success=True, action="calculation", score=0.9, hostname="www.fossdoc.com."))
 		self.assertEqual(captcha._clean("[::1]:8000"), "[::1]")

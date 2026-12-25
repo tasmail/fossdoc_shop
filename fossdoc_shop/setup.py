@@ -51,8 +51,17 @@ def _save(doctype: str, name: str, values: dict, overwrite: bool):
 	return doc
 
 
+# ERPNext 16 makes these two at its install, the grey one as the default: nobody chose them.
+STOCK_LETTER_HEADS = ("Company Letterhead", "Company Letterhead - Grey")
+
+
 def ensure_letter_head(overwrite: bool = False):
-	"""The header and the footer of the offer (Frappe makes it the default letter head when the site has none)."""
+	"""The header and the footer of the offer.
+
+	The offer and the receipt are printed with the default letter head. A new letter head of the shop is the default
+	when the site has none (Frappe does not make it so during an install or a migrate) and takes the default from a
+	stock one of ERPNext; a default that somebody chose stays.
+	"""
 	values = {
 		"letter_head_name": LETTER_HEAD,
 		"source": "HTML",
@@ -62,6 +71,8 @@ def ensure_letter_head(overwrite: bool = False):
 	}
 	doc = _save("Letter Head", LETTER_HEAD, values, overwrite)
 	if doc:
+		if frappe.db.get_value("Letter Head", {"is_default": 1}, "name") in (None, *STOCK_LETTER_HEADS):
+			doc.is_default = 1
 		doc.insert(ignore_permissions=True)
 
 

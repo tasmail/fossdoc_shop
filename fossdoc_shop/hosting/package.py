@@ -299,8 +299,7 @@ def build(order: str, host: str = "", issue: bool = True) -> Package:
 		file = licensing.issue_for_order(order, paid_at=row[cart.PAID_AT])
 	if not file:
 		raise PackageError("licence")
-	content = frappe.get_doc("File", file).get_content()
-	content = content.encode("utf-8") if isinstance(content, str) else content
+	content = licensing.file_bytes(file)
 	return build_package(
 		order_ref=order,
 		subdomain=subdomain,

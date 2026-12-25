@@ -28,6 +28,7 @@ UAH = {
 	"plc_conversion_rate": 1,
 }
 D = date.fromisoformat
+FISCAL = "2027-06-30"  # a day of the fiscal year that the orders of these tests are dated in
 
 
 class TestSchedule(TopupCase):
@@ -90,6 +91,27 @@ class ReminderCase(TopupCase):
 			frappe.utils.get_system_timezone()
 		)  # `creation` of an order is the clock of the system zone
 		seed_settings()
+		if not frappe.db.exists("Price List", UAH["selling_price_list"]):
+			frappe.get_doc(
+				{
+					"doctype": "Price List",
+					"price_list_name": UAH["selling_price_list"],
+					"currency": "UAH",
+					"selling": 1,
+				}
+			).insert(ignore_permissions=True)
+		if not frappe.db.exists(
+			"Fiscal Year", {"year_start_date": ["<=", FISCAL], "year_end_date": [">=", FISCAL]}
+		):
+			# the letters of the tests are dated in 2027; a fresh site has only the year of its setup
+			frappe.get_doc(
+				{
+					"doctype": "Fiscal Year",
+					"year": FISCAL[:4],
+					"year_start_date": f"{FISCAL[:4]}-01-01",
+					"year_end_date": f"{FISCAL[:4]}-12-31",
+				}
+			).insert(ignore_permissions=True)
 		ensure_late_fee_item()
 		ensure_reminder_mails(overwrite=True)  # the texts of the app, not what an earlier test run left
 		self.configure(payment_reminders_enabled=1)

@@ -78,18 +78,23 @@ class TestMailEndToEnd(FrappeTestCase):
 
 		from frappe.email.queue import flush
 
+		# Frappe 16 holds a queued letter for ten seconds (the time to undo it): the flush takes only older ones
+		frappe.db.sql("UPDATE `tabEmail Queue` SET creation = creation - INTERVAL 1 MINUTE")
 		flush()
 		messages = mailpit("/messages")["messages"]
 		# the same finished letter goes to the client and (Cc) to sales: one message for each address, and nothing
 		# else (no raw forward of the text)
 		self.assertEqual(len(messages), 2, [(m["To"][0]["Address"], m["Subject"]) for m in messages])
+		reply_to = []
 		for item in messages:
 			self.assertEqual(item["To"][0]["Address"], "client@example.org")
 			self.assertEqual([c["Address"] for c in item["Cc"]], ["sales@test.example"])
 			self.assertEqual(item["Attachments"], 1)
-			# a reply goes to sales, not to the no-reply address that sends the letter
-			full = mailpit(f"/message/{item['ID']}")
-			self.assertEqual([r["Address"] for r in full["ReplyTo"]], ["sales@test.example"])
+			reply_to.append([r["Address"] for r in mailpit(f"/message/{item['ID']}")["ReplyTo"]])
+		# a reply goes to sales, not to the no-reply address that sends the letter; Frappe (15.132, 16) drops the
+		# header from the copy that sales itself receives, where it would name the receiver
+		self.assertIn(["sales@test.example"], reply_to)
+		self.assertLessEqual({tuple(row) for row in reply_to}, {("sales@test.example",), ()})
 		letters = messages
 		letter = mailpit(f"/message/{letters[0]['ID']}")
 		self.assertIn("Резолюції", letter["HTML"])

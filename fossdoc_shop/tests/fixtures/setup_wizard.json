@@ -1,0 +1,15 @@
+{
+	"language": "en",
+	"country": "India",
+	"timezone": "Asia/Kolkata",
+	"currency": "USD",
+	"company_name": "Wind Power LLC",
+	"company_abbr": "WP",
+	"chart_of_accounts": "Standard",
+	"fy_start_date": "{year}-01-01",
+	"fy_end_date": "{year}-12-31",
+	"full_name": "Test User",
+	"email": "test@erpnext.com",
+	"password": "ci-throwaway-12345",
+	"domains": []
+}

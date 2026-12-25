@@ -1,6 +1,7 @@
 """Hooks of the app: the e-mail of a calculation and the download of a PDF."""
 
 import email
+import inspect
 import traceback
 from email import policy
 from email.utils import formataddr
@@ -47,19 +48,31 @@ def _clean(value):
 
 @frappe.whitelist()
 def download_pdf(
-	doctype, name, format=None, doc=None, no_letterhead=0, language=None, letterhead=None, pdf_generator=None
+	doctype,
+	name,
+	format=None,
+	doc=None,
+	no_letterhead=0,
+	language=None,
+	letterhead=None,
+	pdf_generator=None,
+	style=None,
+	settings=None,
 ):
 	"""The download of a PDF of Frappe that accepts what its own print page sends.
 
 	The page /printview (the Print and Download buttons of a quotation or an order of the portal) builds the address
 	with letterhead=None&no_letterhead=None; the typed endpoint of Frappe refuses the word None and the customer sees a
-	traceback. The values are cleaned and the endpoint of Frappe does the rest.
+	traceback. The values are cleaned and the endpoint of Frappe does the rest. `style` and `settings` are the print
+	settings that the page of Frappe 16 adds to the address: they are passed on only when sent (Frappe 15 has neither).
 	"""
 	from frappe.utils import print_format
 
 	no_letterhead = _clean(no_letterhead)
 	if isinstance(no_letterhead, str):
 		no_letterhead = 1 if no_letterhead.strip().lower() in ("1", "true", "yes") else 0
+	extra = {"style": _clean(style), "settings": _clean(settings)}
+	accepted = inspect.signature(print_format.download_pdf).parameters
 	return print_format.download_pdf(
 		doctype,
 		name,
@@ -69,6 +82,7 @@ def download_pdf(
 		language=_clean(language),
 		letterhead=_clean(letterhead),
 		pdf_generator=_clean(pdf_generator),
+		**{key: value for key, value in extra.items() if value and key in accepted},
 	)
 
 
@@ -305,8 +319,9 @@ def send_payment_letter(request):
 			None if is_hosted_order(request.reference_name) else licensing.issued_file(request.reference_name)
 		)
 		if licence_file:
-			file = frappe.get_doc("File", licence_file)
-			attachments.append({"fname": licensing.LICENSE_FILE, "fcontent": file.get_content()})
+			attachments.append(
+				{"fname": licensing.LICENSE_FILE, "fcontent": licensing.file_bytes(licence_file)}
+			)
 		frappe.sendmail(
 			recipients=[request.email_to],
 			cc=[data["cc"]] if data["cc"] else None,
