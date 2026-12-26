@@ -131,8 +131,9 @@ class TestTheItemName(HostedCase):
 class TestTheBreadcrumb(HostedCase):
 	def test_the_parents_of_the_page_are_translated_and_the_word_orders_is_in_every_language(self):
 		self.assertIn('_(parent.title or parent.label or parent.name or "")', HTML)
-		# the dev bench does not compile the .po files of Frappe: the shop's own files are what is read here
-		words = {"uk": "Замовлення", "ru": "Заказы"}
+		# the dev bench does not compile the .po files of Frappe: the shop's own files are what is read here; Ukrainian is
+		# ERPNext's own (test_standard_translations.py)
+		words = {"ru": "Заказы"}
 		for lang, word in words.items():
 			rows = {
 				r[0]: r[1]
